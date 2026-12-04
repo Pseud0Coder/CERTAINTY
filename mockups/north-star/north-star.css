@@ -1,0 +1,155 @@
+/* North star mockups: the new evidence experience, on the product's own
+   tokens and components (tokens.css, src/web/app.css). Only what is new is
+   defined here. Static pages: nothing on them runs. */
+.app{height:auto;min-height:100vh;overflow:visible}
+main{overflow:visible}
+.content{overflow:visible;max-width:1320px;width:100%;margin-inline:auto}
+body{background:var(--ground)}
+.ns-note{margin:0 0 var(--space-5);padding:10px 14px;border:var(--hairline) dashed var(--rule-strong);border-radius:var(--radius-control);font:var(--type-caption);color:var(--ink-quiet);background:var(--sheet-sunken)}
+.ns-note b{color:var(--ink);font-weight:600}
+.ns-two{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:var(--space-6);align-items:start}
+.ns-stack{display:flex;flex-direction:column;gap:var(--space-4)}
+.ns-row{display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap}
+.ns-grow{flex:1}
+.ns-ico{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ns-ico-sm{width:13px;height:13px}
+.mark{width:12px;height:12px;flex:none}
+.ns-cap{font:var(--type-caption);color:var(--ink-quiet)}
+.ns-eyebrow{font:var(--type-eyebrow);letter-spacing:var(--track-eyebrow);text-transform:uppercase;color:var(--ink-disabled)}
+.ns-serif{font:var(--type-card);letter-spacing:var(--track-view-title);margin:0}
+.ns-num{font-variant-numeric:tabular-nums}
+
+/* Provenance strip: where this evidence came from, always one line away. */
+.prov{display:flex;flex-wrap:wrap;gap:4px 0;font:var(--type-caption);color:var(--ink-quiet)}
+.prov > span{display:inline-flex;align-items:center;gap:5px}
+.prov{gap:6px 18px}
+.prov .ns-ico{width:12px;height:12px}
+
+/* Consent chip: the consent a piece of evidence was captured under. */
+.consent{display:inline-flex;align-items:center;gap:6px;padding:2px 9px 2px 7px;border:var(--hairline) solid var(--rule-strong);border-radius:var(--radius-pill);font:var(--type-caption);color:var(--ink);background:var(--sheet)}
+.consent .ns-ico{width:12px;height:12px;color:var(--accent-ink)}
+
+/* Machine claim: a signal is a claim, labelled as one, with its quote. */
+.claim{display:inline-flex;align-items:center;gap:6px;font:var(--type-caption);color:var(--ink-quiet)}
+.claim b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.claim-tag{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:var(--hairline) solid var(--rule-strong);border-radius:var(--radius-pill);font:var(--type-caption);color:var(--ink-quiet)}
+.quote{margin:0;padding:var(--space-3) var(--space-4);background:var(--sheet-sunken);border-inline-start:2px solid var(--rule-strong);border-radius:var(--radius-control);font:var(--type-secondary);color:var(--ink)}
+.quote mark{background:color-mix(in srgb, var(--accent) 16%, transparent);color:var(--ink);padding:0 2px;border-radius:2px;box-decoration-break:clone}
+.quote .ns-cap{display:block;margin-top:var(--space-2)}
+
+/* Freshness: the weight an answer carries in matching, month by month. Full
+   weight to six months, then a straight decay to nothing at twelve. */
+.fresh{display:flex;flex-direction:column;gap:6px}
+.fresh-bars{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;align-items:end;height:30px}
+.fresh-bars i{display:block;border-radius:2px;border:1px solid var(--rule-strong);background:transparent}
+.fresh-bars i.on{background:var(--accent);border-color:var(--accent)}
+.fresh-bars i.now{background:var(--accent);border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent)}
+.fresh-axis{display:flex;justify-content:space-between;font:var(--type-caption);font-size:11px;color:var(--ink-disabled)}
+.fresh.sm .fresh-bars{height:18px;gap:2px;width:96px}
+.fresh.sm .fresh-axis{display:none}
+
+/* A video: a placeholder frame, no photographs. */
+.vthumb{position:relative;aspect-ratio:16/9;border-radius:var(--radius-sheet);overflow:hidden;background:linear-gradient(160deg,#243468 0%,#16244F 55%,#0F1838 100%);color:#fff}
+.vthumb svg.sil{position:absolute;inset:0;width:100%;height:100%}
+.vthumb .play{position:absolute;inset:0;margin:auto;width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.5);display:grid;place-items:center}
+.vthumb .play svg{width:16px;height:16px;fill:#fff;stroke:none;margin-left:2px}
+.vthumb .dur{position:absolute;left:8px;bottom:8px;padding:1px 7px;border-radius:var(--radius-pill);background:rgba(0,0,0,.5);font:500 11px/18px var(--font-sans);font-variant-numeric:tabular-nums}
+.vthumb .burn{position:absolute;left:10px;top:10px;right:10px;display:flex;justify-content:space-between;gap:8px;font:500 11px/16px var(--font-sans);color:rgba(255,255,255,.9)}
+.vthumb .burn span{padding:2px 8px;border-radius:var(--radius-control);background:rgba(0,0,0,.45)}
+.vthumb .cc{position:absolute;left:12px;right:12px;bottom:34px;text-align:center;font:500 13px/19px var(--font-sans)}
+.vthumb .cc span{padding:2px 8px;background:rgba(0,0,0,.55);border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.vthumb .wave{position:absolute;left:8px;right:8px;bottom:0;height:3px;background:rgba(255,255,255,.25)}
+.vthumb .wave i{display:block;height:100%;width:38%;background:#fff}
+.rec{display:inline-flex;align-items:center;gap:6px;font:600 12px/16px var(--font-sans);color:var(--recording-active)}
+.rec::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--recording-active);box-shadow:0 0 0 4px var(--recording-halo)}
+
+/* The self-only band: inverted, with a lock, on the candidate's screens only. */
+.selfband{background:var(--stage);color:var(--stage-ink);border-radius:var(--radius-sheet);padding:var(--space-5) var(--space-6)}
+.selfband h3{margin:0;font:var(--type-card);letter-spacing:var(--track-view-title);color:var(--stage-ink)}
+.selfband .ns-cap,.selfband p{color:var(--stage-ink-quiet)}
+.selfband .lockline{display:flex;align-items:center;gap:8px;font:600 12px/16px var(--font-sans);color:var(--stage-ink);margin-bottom:var(--space-3)}
+.selfband .lockline .ns-ico{width:14px;height:14px}
+
+/* A human gate: the thing only a person can do. */
+.gate{display:flex;align-items:center;gap:var(--space-4);flex-wrap:wrap;padding:var(--space-4) var(--space-5);border:var(--hairline) solid var(--accent);border-radius:var(--radius-sheet);background:color-mix(in srgb, var(--accent) 5%, var(--sheet))}
+.gate .ns-ico{width:20px;height:20px;color:var(--accent-ink);flex:none}
+.gate-text{flex:1;min-width:260px}
+.gate-text b{display:block;font:var(--type-section);margin-bottom:2px}
+.gate-text span{font:var(--type-secondary);color:var(--ink-quiet)}
+
+/* Heat cells for the matrix and the heatmap. */
+.heat{display:grid;gap:var(--hairline);background:var(--rule);border:var(--hairline) solid var(--rule);border-radius:var(--radius-sheet);overflow:hidden}
+.heat > div{background:var(--sheet);padding:10px var(--space-3);font:var(--type-caption);display:flex;align-items:center;min-height:46px}
+.heat .hh{background:var(--sheet-sunken);color:var(--ink-quiet);font-weight:500}
+.heat .hl{font:var(--type-secondary);color:var(--ink);font-weight:500}
+.cell{width:100%;height:30px;border-radius:3px;display:grid;place-items:center;font:600 12px/1 var(--font-sans);font-variant-numeric:tabular-nums;color:#fff;background:var(--accent)}
+.cell.l1{background:color-mix(in srgb, var(--accent) 12%, var(--sheet));color:var(--ink)}
+.cell.l2{background:color-mix(in srgb, var(--accent) 32%, var(--sheet));color:var(--ink)}
+.cell.l3{background:color-mix(in srgb, var(--accent) 58%, var(--sheet));color:#fff}
+.cell.l4{background:color-mix(in srgb, var(--accent) 82%, var(--sheet));color:#fff}
+.cell.none{background:repeating-linear-gradient(45deg,transparent 0 5px,var(--rule) 5px 6px);color:var(--ink-disabled);font-weight:400}
+.selfband .heat{background:#34406b;border-color:#34406b}
+.selfband .heat > div{background:#1f2a52;color:var(--stage-ink)}
+.selfband .heat .hh{background:#18214a;color:var(--stage-ink-quiet)}
+.selfband .cell{background:#d9dff2;color:#101a3d}
+.selfband .cell.l1{background:#3a4678;color:#fff}
+.selfband .cell.l2{background:#5a6aa8;color:#fff}
+.selfband .cell.l3{background:#9aa8d8;color:#101a3d}
+
+/* Ranking components: the three factors that fed the value. */
+.fac{display:grid;grid-template-columns:78px 1fr 42px;align-items:center;gap:8px;font:var(--type-caption);color:var(--ink-quiet)}
+.fac .bar{height:6px;background:var(--rule);border-radius:var(--radius-pill);overflow:hidden}
+.fac .bar i{display:block;height:100%;background:var(--accent)}
+.fac b{text-align:right;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.sqs{display:inline-flex;gap:3px;vertical-align:middle}
+.sqs i{display:block;width:12px;height:12px;border-radius:2px;border:1.25px solid var(--ink-disabled)}
+.sqs i.f{background:var(--accent);border-color:var(--accent)}
+.sqs i.h{background:linear-gradient(135deg,var(--accent) 50%,transparent 50%);border-color:var(--accent)}
+.rankval{font:var(--type-figure);font-size:28px;font-variant-numeric:tabular-nums;color:var(--ink)}
+
+/* Tables on the sheet. */
+.ns-table{width:100%;border-collapse:collapse;font:var(--type-secondary)}
+.ns-table th{text-align:start;padding:10px var(--space-4);font:var(--type-caption);font-weight:500;color:var(--ink-quiet);background:var(--sheet-sunken);border-bottom:var(--hairline) solid var(--rule);white-space:nowrap}
+.ns-table td{padding:12px var(--space-4);border-top:var(--hairline) solid var(--rule);vertical-align:top;color:var(--ink)}
+.ns-table tbody tr:first-child td{border-top:0}
+.ns-table .num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.sheetwrap{background:var(--sheet);border:var(--hairline) solid var(--rule);border-radius:var(--radius-sheet);overflow:hidden}
+.pill-status{display:inline-flex;align-items:center;gap:6px;padding:1px 9px;border-radius:var(--radius-pill);font:500 12px/18px var(--font-sans);border:var(--hairline) solid var(--rule-strong);background:var(--sheet)}
+.pill-status.ok{color:var(--accent-ink);border-color:color-mix(in srgb, var(--accent) 40%, var(--rule))}
+.pill-status.warn{color:var(--severity-warning);border-color:color-mix(in srgb, var(--severity-warning) 45%, var(--rule));background:var(--severity-warning-bg)}
+.pill-status.bad{color:var(--severity-blocking);border-color:color-mix(in srgb, var(--severity-blocking) 45%, var(--rule));background:var(--severity-blocking-bg)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.danger{color:var(--severity-blocking)}
+.seg{display:inline-flex;border:var(--hairline) solid var(--rule-strong);border-radius:var(--radius-control);overflow:hidden;background:var(--sheet)}
+.seg span{padding:5px 12px;font:500 12.5px/18px var(--font-sans);color:var(--ink-quiet)}
+.seg span.on{background:var(--accent);color:var(--ink-inverse)}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:6px 14px;font:var(--type-secondary)}
+.kv dt{color:var(--ink-quiet)}
+.kv dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums}
+.timeline{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.timeline li{display:grid;grid-template-columns:96px 1fr auto;gap:var(--space-4);padding:12px 0;border-top:var(--hairline) solid var(--rule);align-items:start}
+.timeline li:first-child{border-top:0}
+.timeline .tc{font:var(--type-caption);font-variant-numeric:tabular-nums;color:var(--ink-quiet);padding-top:2px}
+.timeline li.flagged{background:linear-gradient(90deg,var(--severity-warning-bg),transparent 70%);margin-inline:calc(-1 * var(--space-4));padding-inline:var(--space-4);border-radius:var(--radius-control)}
+.phones{display:grid;grid-template-columns:repeat(3,390px);gap:40px;justify-content:center;align-items:start}
+.phone{width:390px;min-height:790px;background:var(--ground);border:10px solid #101828;border-radius:38px;overflow:hidden;box-shadow:var(--elev-float,0 20px 40px rgba(16,24,40,.18))}
+.phone-bar{height:26px}
+.phone-body{padding:6px 18px 22px;min-height:760px;display:flex;flex-direction:column;gap:14px}
+.phone h2{font:var(--type-card);letter-spacing:var(--track-view-title);margin:0}
+.ns-step{font:var(--type-eyebrow);letter-spacing:var(--track-eyebrow);text-transform:uppercase;color:var(--ink-quiet);text-align:center;margin-bottom:12px}
+.viewfinder{position:relative;aspect-ratio:3/4;border-radius:var(--radius-sheet);overflow:hidden;background:linear-gradient(170deg,#243468,#0F1838)}
+.viewfinder svg{position:absolute;inset:0;width:100%;height:100%}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:var(--space-5)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font:var(--type-caption);color:var(--ink-quiet);align-items:center}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.code{font:var(--type-mono);background:var(--stage);color:var(--stage-ink);border-radius:var(--radius-control);padding:var(--space-4);white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto}
+.code .rm{color:#f0837a;text-decoration:line-through}
+.code .ok{color:#8fd3b2}
+.banner{display:flex;align-items:center;gap:var(--space-3);padding:10px var(--space-4);border-radius:var(--radius-control);background:var(--stage);color:var(--stage-ink);font:var(--type-secondary)}
+.banner .ns-ico{color:var(--stage-ink);flex:none}
+.banner b{color:#fff}
+
+mark{background:color-mix(in srgb, var(--accent) 16%, transparent);color:var(--ink);padding:0 2px;border-radius:2px}
+
+.viewhead{margin-bottom:var(--space-5)}
+.pill-status{white-space:nowrap}
