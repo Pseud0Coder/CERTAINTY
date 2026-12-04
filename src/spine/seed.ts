@@ -10,6 +10,9 @@ import { quarantine } from './quarantine.ts';
 import { assembleCv, assembleProfilePage, parseResume } from './agents.ts';
 import type { Candidate, InterviewSession } from './types.ts';
 import { seedHiring } from './seed-hiring.ts';
+import { seedPlatformQuestion, submitPool, approvePool } from './questions.ts';
+import { recordAnswer, setAnswerVisibility } from './answers.ts';
+import { ingestSignals } from './signals.ts';
 
 export const DEMO_PASSWORD = 'certainty-demo';
 
@@ -118,6 +121,11 @@ export interface SeedIds {
   tenantId: string; adminId: string; recruiterId: string; candidateUserId: string;
   candidateId: string; consentId: string; sessionId: string;
   tenant2Id: string;
+  /* Question library demo state (ADR-0034 to ADR-0037). */
+  poolId: string;
+  capQuestionId: string;
+  publishedAnswerId: string;
+  privateAnswerId: string;
 }
 
 export function seedDemo(store: Store): SeedIds {
@@ -228,6 +236,88 @@ export function seedDemo(store: Store): SeedIds {
   store.insertSession(session);
   store.db.prepare('UPDATE consents SET session_id = ? WHERE id = ?').run(sessionId, consentId);
 
+  /* Question library (ADR-0034 to ADR-0037) demo state: the platform bank
+     (the theoretical-baseline pools per industry), one tenant pool bound
+     to its canonicals, and three published answers Nadia recorded in her
+     own time two months ago, so matching, ranking and the reel render on
+     first boot. Writes go through the real module functions, never direct
+     inserts, so the demo data cannot drift from the gates. */
+  const capQ = seedPlatformQuestion(store,
+    'Explain the CAP theorem and its trade-offs.',
+    { industry: 'software', domain: 'data', topic: 'storage' }, 'baseline');
+  const acidQ = seedPlatformQuestion(store,
+    'What is ACID compliance in databases?',
+    { industry: 'software', domain: 'data', topic: 'storage' }, 'baseline');
+  const restQ = seedPlatformQuestion(store,
+    'How do you approach REST API design for scale?',
+    { industry: 'software', domain: 'engineering', topic: 'fundamentals' }, 'intermediate');
+  const sqlQ = seedPlatformQuestion(store,
+    'Walk me through optimizing a slow SQL query.',
+    { industry: 'software', domain: 'data', topic: 'storage' }, 'intermediate');
+  seedPlatformQuestion(store,
+    'Explain the difference between concurrency and parallelism.',
+    { industry: 'software', domain: 'engineering', topic: 'fundamentals' }, 'baseline');
+  seedPlatformQuestion(store,
+    'Describe your deployment pipeline and its guardrails.',
+    { industry: 'software', domain: 'devops', topic: 'operations' }, 'intermediate');
+  seedPlatformQuestion(store,
+    'How do you design for accessibility in a component library?',
+    { industry: 'software', domain: 'engineering', topic: 'fundamentals' }, 'intermediate');
+  seedPlatformQuestion(store,
+    'How would you investigate a spike in p99 latency?',
+    { industry: 'software', domain: 'devops', topic: 'operations' }, 'advanced');
+  seedPlatformQuestion(store,
+    'Explain how you would forecast variance against plan.',
+    { industry: 'finance', domain: 'accounting', topic: 'controls' }, 'advanced');
+  seedPlatformQuestion(store,
+    'Describe a reconciliation control you designed end to end.',
+    { industry: 'finance', domain: 'accounting', topic: 'controls' }, 'intermediate');
+  seedPlatformQuestion(store,
+    'How do you handle consent in a patient-facing workflow?',
+    { industry: 'healthcare', domain: 'clinical', topic: 'practice' }, 'intermediate');
+  seedPlatformQuestion(store,
+    'Explain A/B test design and the failure modes you watch for.',
+    { industry: 'software', domain: 'product', topic: 'growth' }, 'intermediate');
+
+  const twoMonthsAgo = new Date(Date.now() - 61 * 86400_000).toISOString();
+  const sha = (n: string) => `a${n.padStart(63, '0')}`;
+  const recorded = [capQ, sqlQ, restQ].map((q, i) => recordAnswer(store, ctx, candidate.id, {
+    questionId: q.id,
+    transcript: [
+      'The CAP theorem says a distributed store cannot give up consistency, availability and partition tolerance at the same time, so you pick the trade you can live with per workload.',
+      'I start from the execution plan, add the covering index the plan is crying for, and only then look at query shape, because an index nobody uses is just write amplification.',
+      'I design the resource model first, keep pagination and idempotency in from day one, and treat the versioned contract as the product boundary clients code against.',
+    ][i]!,
+    durationS: 55 + i * 10,
+    media: { sha256: sha(String(i + 1)), bytes: 3_500_000 + i * 100_000, durationS: 55 + i * 10, storageRef: `blob://answers/${candidate.id}/${i + 1}` },
+    recordedAt: twoMonthsAgo,
+  }, candidate.userId ?? 'seed'));
+  for (const r of recorded) setAnswerVisibility(store, ctx, r.answer.id, 'role_published', candidate.name);
+  const privateAnswer = recordAnswer(store, ctx, candidate.id, {
+    questionId: acidQ.id,
+    transcript: 'ACID is atomicity, consistency, isolation and durability, the four guarantees a transaction engine makes about a unit of work.',
+    durationS: 41, media: { sha256: sha('9'), bytes: 2_800_000, durationS: 41, storageRef: `blob://answers/${candidate.id}/9` },
+    recordedAt: twoMonthsAgo,
+  }, candidate.userId ?? 'seed');
+
+  /* A grounded coherence claim and one self-only signal, so both signal
+     classes render in the demo heatmap on first boot. */
+  ingestSignals(store, ctx, recorded[0]!.answer.id, [
+    { kind: 'speech_coherence', value: 0.86, confidence: 0.8, method: 'llm-judge', modelVersion: 'g1', quote: 'you pick the trade you can live with per workload' },
+    { kind: 'eye_movement', value: 0.42, confidence: 0.7, method: 'tracker', modelVersion: 'e1' },
+  ], 'agent:analyzer');
+
+  const pool = approvePool(store, ctx, submitPool(store, ctx, {
+    name: 'Core engineering screen',
+    description: 'GenNext baseline screen for senior engineering mandates.',
+    questions: [
+      'Explain the CAP theorem and its trade-offs.',
+      'Walk me through optimizing a slow SQL query.',
+      'How do you approach REST API design for scale?',
+      'Describe how you would handle a production incident post-mortem.',
+    ],
+  }, recruiter.id).id, recruiter.id);
+
   /* The shareable profile page: same completion gate as the CV, written
      by the same agent block once a live resume_studio run finishes the
      final role. Nadia already has a completed verified session above,
@@ -318,8 +408,8 @@ export function seedDemo(store: Store): SeedIds {
   for (const def of FLOW_DEFS) store.upsertFlowDef(tenant.id, def);
   seedPrompts(store);
 
-  /* Entitlements: the demo tenant runs everything. */
-  for (const m of ['pipeline', 'screener', 'builder', 'notes', 'journey', 'resume_studio', 'linkedin_studio', 'practice', 'admin', 'billing']) {
+  /* Entitlements: the demo tenant runs everything, trust layer included. */
+  for (const m of ['pipeline', 'screener', 'builder', 'notes', 'journey', 'resume_studio', 'linkedin_studio', 'practice', 'admin', 'billing', 'proctoring', 'ats', 'library']) {
     store.setEntitlement(tenant.id, m, true);
   }
 
@@ -329,7 +419,7 @@ export function seedDemo(store: Store): SeedIds {
   const ctx2 = { tenantId: tenant2.id };
   const ngRecruiter = store.createUser(tenant2.id, 'recruiter@northgate.demo', pw, 'recruiter', 'T. Ellison');
   const ngHr = store.createUser(tenant2.id, 'hr@northgate.demo', pw, 'hr', 'H. Darrow');
-  for (const m of ['pipeline', 'screener', 'builder', 'notes', 'journey', 'resume_studio', 'linkedin_studio', 'practice', 'admin', 'billing']) {
+  for (const m of ['pipeline', 'screener', 'builder', 'notes', 'journey', 'resume_studio', 'linkedin_studio', 'practice', 'admin', 'billing', 'proctoring', 'ats', 'library']) {
     store.setEntitlement(tenant2.id, m, m === 'pipeline');
   }
   store.insertCandidate({
@@ -352,5 +442,7 @@ export function seedDemo(store: Store): SeedIds {
     tenantId: tenant.id, adminId: admin.id, recruiterId: recruiter.id,
     candidateUserId: candUser.id, candidateId: candidate.id, consentId, sessionId,
     tenant2Id: tenant2.id,
+    poolId: pool.id, capQuestionId: capQ.id, publishedAnswerId: recorded[0]!.answer.id,
+    privateAnswerId: privateAnswer.answer.id,
   };
 }

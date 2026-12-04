@@ -9,6 +9,10 @@ prompt text.
 - Design language: `docs/design-language.md` + `tokens.css` (single visual source)
 - Flow contracts, sanitized: `docs/reference-flows.md`
 - Decisions: `docs/adr-log.md`
+- Trust layer plan and handoff: `docs/plan-trust-layer.md`,
+  `docs/handoff-trust-layer.md`
+- Question library plan and handoff: `docs/plan-question-library.md`,
+  `docs/handoff-question-library.md`
 
 ## Run
 
@@ -200,6 +204,86 @@ Verified voice runs on LiveKit and is gated by a server-side consent chain:
 The fix was verified by a pre-registered experiment with raw probe outputs:
 `experiments/2026-09-28-p0-voice-consent-webhook-auth/`.
 
+## Trust layer (ADR-0031/0032/0033)
+
+The claimed-versus-verified separation extended from content to the
+session itself. Plan and architecture: `docs/plan-trust-layer.md`.
+
+- **Proctoring ingestion.** A third-party proctoring agent (VideoSDK, Zero
+  Assist class) reports environment and identity events to
+  `POST /api/webhooks/proctor`. The webhook verifies an HMAC-SHA256
+  signature (timing-safe, 10 minute freshness window) before parsing;
+  the event vocabulary is closed; biometric payloads are refused (the
+  verdict is the evidence, never the face). Ingestion requires an active,
+  consented, verified session whose consent scope names proctoring. An
+  identity verdict writes a `proctoring_report` artifact; a mismatch or an
+  environment alert opens a flag whose quote is the sanitized detail, for
+  human review only. Until `PROCTOR_WEBHOOK_SECRET` is set the route is
+  off. The recruiter read is
+  `GET /api/recruiter/candidates/:id/proctoring`.
+- **Semantic chunking.** A completed verified consented session splits
+  into question-and-answer blocks, deterministic in code: same transcript,
+  same blocks. One `qa_chunk` artifact per block, carrying timecodes,
+  sessionId and consentId, capped at 40 blocks. Re-writing replaces a
+  session's blocks so they never drift. Practice sessions never chunk.
+  Writes happen automatically on session completion, or on demand via
+  `POST /api/recruiter/candidates/:id/sessions/:sessionId/chunks`; the
+  read is the GET beside it.
+- **ATS outbound webhooks.** Admin integrations (`POST /api/admin/ats`)
+  hold a URL and a write-only signing secret. Stage advances and verified
+  session completions deliver signed events (`t=...,v1=` HMAC over the
+  exact body) to every active integration, best effort: a delivery
+  failure never fails the action that triggered it. Payloads are
+  projections under the client-facing output contract, so compensation
+  and internal fields cannot leave; a payload that fails the contract is
+  skipped and recorded. The URL guard refuses loopback, private,
+  link-local and cloud-metadata addresses. Delivery log and bounded
+  retries (three): `/api/admin/ats/deliveries`.
+
+Tests: `tests/proctoring.test.ts`, `tests/chunking.test.ts`,
+`tests/ats.test.ts`.
+
+## Question library (ADR-0034/0035/0036/0037)
+
+The question becomes the primary key of the evidence. Plan and
+architecture: `docs/plan-question-library.md`.
+
+- **Question bank and pools.** Platform-seeded banks give each industry
+  its theoretical-baseline questions; tenant questions are private. A
+  recruiter uploads a pool of raw text into `pending_review` (duplicates
+  collapse, injection stripped, canonical matches proposed) and the human
+  gate (`POST /api/pools/:id/approve`) binds matches and creates the
+  rest. The candidate browses the platform bank at
+  `GET /api/candidate/questions`.
+- **Answers and media.** `POST /api/candidate/answers` records one
+  answer per question: a fresh consent per answer (scope names video
+  answer recording and analysis), a media row (sha256, bytes, duration,
+  storage reference; the bytes stay in blob storage), a sanitized
+  transcript and the deterministic verbosity signal. Private by default;
+  publishing is the sharing consent; revocation cascades media and
+  signals. Freshness: full weight 6 months, decay to 12, out of
+  matching at 12, private library forever.
+- **Analysis signals.** Closed vocabulary; the analyzer's coherence and
+  correctness claims must quote the transcript (no quote, no score);
+  input hashes must match; frames and templates refused. The
+  self-only kinds (eye movement, facial expression, demeanor) appear in
+  the candidate's own heatmap (`GET /api/candidate/heatmap`) and never
+  on a recruiter surface (EU AI Act 5(1)(f)). Recruiter view:
+  `GET /api/recruiter/candidates/:id/signals`.
+- **Matching, ranking and reels.** `POST /api/pools/:id/match` ranks
+  candidates question-to-question (answer text never buys a better
+  match), stating coverage, quality, freshness and the embedder
+  version. `POST /api/pools/:id/compile` stitches the best answers
+  into a `compiled_profile` reel with provenance burned into every
+  entry (question, media hash, recording date, similarity, proctor
+  verdict) and best-effort notifies the ATS. `POST
+  /api/pools/:id/request/:candidateId` asks the candidate to answer
+  the pool (all or selected) as a candidate task; clearing for round
+  two stays the human stage advance.
+
+Tests: `tests/questions.test.ts`, `tests/answers.test.ts`,
+`tests/signals.test.ts`, `tests/reels.test.ts`.
+
 ## Demo scenario (permanent smoke test)
 
 Nadia Rowe, fictional Senior Software Engineer. One verified session with STAR
@@ -229,6 +313,12 @@ src/
     projections.ts  role projections. The candidate surface physically cannot
                     return internal fields (L2), enforced by contract tests
     quarantine.ts   ingest pipeline: extract, sanitize, structure (L1)
+    proctoring.ts  proctor event ingestion, closed vocabulary, consent-gated
+                    (ADR-0031)
+    chunking.ts     semantic Q&A blocks from verified transcripts
+                    (ADR-0032)
+    ats.ts          ATS outbound webhooks: signed, contract-gated delivery
+                    (ADR-0033)
     contracts.ts    output contracts: em dash lint, emoji lint, caps lint,
                     compensation scrubber, date consistency (A7)
     stages.ts       stage machine. Humans advance, agents suggest (A9)
