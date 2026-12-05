@@ -9,7 +9,11 @@ rm -rf data
 PORT="$PORT" CERTAINTY_LLM=off node src/server/index.ts > "${QA_LOG:-/tmp/certainty-qa-server.log}" 2>&1 &
 PID=$!
 for i in $(seq 1 40); do curl -sf "localhost:$PORT/healthz" >/dev/null && break; sleep 0.5; done
-BASE="http://localhost:$PORT" node qa/api-sweep.mjs "$@"
+if [ "${1:-}" = "--ui" ]; then
+  BASE="http://localhost:$PORT" /opt/node22/bin/node qa/ui-walk.mjs
+else
+  BASE="http://localhost:$PORT" node qa/api-sweep.mjs "$@"
+fi
 CODE=$?
 kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null
 exit $CODE
