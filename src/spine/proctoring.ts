@@ -154,6 +154,7 @@ export function ingestProctorEvent(store: Store, body: unknown): ProctorIngestRe
   const tenantId = store.tenantForCandidate(claimed);
   if (!tenantId) throw new ProctorError('candidate_not_found');
   const ctx: Ctx = { tenantId };
+  if (!store.entitlements(tenantId).some(e => e.module === 'proctoring' && e.enabled)) throw new ProctorError('module_not_entitled');
 
   if (!event) {
     store.audit(tenantId, 'agent:proctor', 'system', 'proctor_event_refused', reason);

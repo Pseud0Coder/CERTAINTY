@@ -3,6 +3,8 @@
 import { api, subscribe } from '../shared/api.js';
 import { h, stamp, toast, empty, clear, icon, railHead, railFoot, topbar, setCrumbs, setCrumbRoot, viewHeader } from '../shared/dom.js';
 import type { IconName } from '../shared/dom.js';
+import { renderIntegrations } from './integrations.js';
+import { renderSettings } from './settings.js';
 
 let view = 'audit';
 const root = document.getElementById('root')!;
@@ -12,6 +14,8 @@ const NAV: Array<{ id: string; label: string; module: string; icon: IconName }> 
   { id: 'usage', label: 'Usage and billing', module: 'billing', icon: 'usage' },
   { id: 'users', label: 'Users', module: 'admin', icon: 'users' },
   { id: 'flows', label: 'Flow builder', module: 'admin', icon: 'flows' },
+  { id: 'integrations', label: 'Integrations', module: 'ats', icon: 'link' },
+  { id: 'settings', label: 'Settings', module: 'admin', icon: 'settings' },
 ];
 let displayName = 'Admin';
 
@@ -20,6 +24,10 @@ const MODULE_LABEL: Record<string, string> = {
   pipeline: 'Pipeline', screener: 'Interview screener', builder: 'Submission builder', notes: 'Recruiter notes',
   journey: 'Candidate journey', resume_studio: 'CV Station', linkedin_studio: 'LinkedIN Lab',
   practice: 'Interview practice', billing: 'Usage and billing', admin: 'Administration',
+  library: 'Question library', proctoring: 'Interview proctoring', ats: 'ATS delivery',
+};
+const MODULE_NOTE: Record<string, string> = {
+  library: 'Answer library, pools, ranking and answer reels', proctoring: 'Identity and environment checks, reviewed by a person', ats: 'Signed events into your applicant tracking system',
 };
 
 async function boot(): Promise<void> {
@@ -60,6 +68,8 @@ async function renderView(): Promise<void> {
   else if (view === 'usage') await renderUsage(content);
   else if (view === 'users') await renderUsers(content);
   else if (view === 'flows') await renderFlows(content);
+  else if (view === 'integrations') await renderIntegrations(content);
+  else if (view === 'settings') await renderSettings(content, () => { void renderView(); });
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -109,7 +119,7 @@ async function renderModules(content: HTMLElement): Promise<void> {
        button reads as either the state or the action. */
     const on = !!ent?.enabled;
     const row = h('div', { class: 'srow' },
-      h('div', {}, h('div', { class: 't-body' }, MODULE_LABEL[m] ?? m), h('div', { class: 't-caption' }, on ? 'On for this tenant' : 'Off for this tenant')));
+      h('div', {}, h('div', { class: 't-body' }, MODULE_LABEL[m] ?? m), h('div', { class: 't-caption' }, `${MODULE_NOTE[m] ? MODULE_NOTE[m] + '. ' : ''}${on ? 'On' : 'Off'} for this agency`)));
     const btn = h('button', { class: 'switch', role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': `${MODULE_LABEL[m] ?? m} module` },
       h('span', { class: 'switch-knob', 'aria-hidden': 'true' }));
     btn.addEventListener('click', async () => {
@@ -129,7 +139,7 @@ async function renderUsage(content: HTMLElement): Promise<void> {
   const panel = h('div', { class: 'panel mt-6 w-560' });
   for (const s of inv.subscriptions as Array<{ module: string; monthly: number }>) {
     panel.append(h('div', { class: 'srow' },
-      h('span', { class: 't-body' }, s.module),
+      h('span', { class: 't-body' }, MODULE_LABEL[s.module] ?? s.module),
       h('span', { class: 'figures' }, `${s.monthly} / month`)));
   }
   panel.append(h('div', { class: 'srow' }, h('span', { class: 't-section' }, 'Subscription total'),

@@ -1,5 +1,9 @@
 /* Candidate app. The accelerator journey, gated server-side:
    onboarding -> research -> role-by-role resume -> CV -> LinkedIn -> interview. */
+import { interviewTools } from './interview-tools.js';
+import { renderAnswers } from './answers.js';
+import { renderInbox } from './inbox.js';
+import { renderPrivacy } from './privacy.js';
 import { renderScreening } from '../shared/screening.js';
 import { api, subscribe } from '../shared/api.js';
 import { h, mark, stamp, toast, empty, clear, checkGlyph, lockGlyph, setWidthPct, icon, railHead, railFoot, topbar, setCrumbs, setCrumbRoot, viewHeader, brandMark, passwordScreen, uploadDocument, filePicker, DOCUMENT_ERRORS } from '../shared/dom.js';
@@ -70,7 +74,7 @@ function openTasks() {
 let lastSelf = null;
 const VIEW_LABEL = {
     dashboard: 'Dashboard', screening: 'Screening', resume: 'CV Station', linkedin: 'LinkedIN Lab', portfolios: 'Portfolio',
-    interview: 'Interview', todo: 'To-Do', offers: 'Offers',
+    interview: 'Interview', todo: 'To-Do', offers: 'Offers', answers: 'Answers', inbox: 'Inbox', privacy: 'Privacy',
 };
 /* Moves to a view the same way a rail click does. */
 function go(id) {
@@ -140,6 +144,9 @@ function renderShell() {
     }));
     nav.append(navItem('To-Do', 'todo', 'todo', { badge: openTasks() }));
     nav.append(navItem('Offers', 'offers', 'builder'));
+    nav.append(navItem('Answers', 'answers', 'answers', { module: 'library' }));
+    nav.append(navItem('Inbox', 'inbox', 'messages'));
+    nav.append(navItem('Privacy', 'privacy', 'privacy'));
     rail.append(nav, railFoot(me.user.displayName, 'Candidate'));
     /* The recording indicator lives in the topbar, visible on every view. */
     const main = h('main', {}, topbar([h('span', { id: 'recSlot' })]), h('div', { class: 'content', id: 'content' }));
@@ -204,6 +211,12 @@ async function renderView() {
             await renderInterview(content);
         else if (view === 'offers')
             await renderOffers(content);
+        else if (view === 'answers')
+            await renderAnswers(content);
+        else if (view === 'inbox')
+            await renderInbox(content);
+        else if (view === 'privacy')
+            await renderPrivacy(content);
     }
     catch (e) {
         content.append(empty('Something failed to load. Try again.'));
@@ -525,6 +538,16 @@ async function renderResume(content) {
     if (j.research !== 'complete') {
         content.append(lockedNote(j.unlockNotes['resume'] ?? 'CV Station opens once your research report is ready.', 'dashboard', 'Go to dashboard'));
         return;
+    }
+    /* A role session that is still running (the page was left or reloaded) resumes where it stopped. */
+    if (!run) {
+        const active = await api.get('/api/candidate/flows/resume_studio/active').catch(() => null);
+        const key = active?.run?.stepStates?.['_roleKey'];
+        if (active?.run && key) {
+            run = active.run;
+            activeRoleKey = key;
+            chat = active.transcript.map(t => ({ who: /interview|agent|resume/i.test(t.who) ? 'Interviewer' : 'You', text: t.text })).filter(t => t.text);
+        }
     }
     if (run && activeRoleKey) {
         const role = j.roles.find(r => r.key === activeRoleKey);
@@ -945,6 +968,14 @@ async function renderInterview(content) {
         return;
     }
     const verifiedLocked = j.interview === 'locked';
+    /* Resume a session that is still running (the page was left or reloaded). */
+    if (!run) {
+        const active = await api.get('/api/candidate/flows/interview_screener/active').catch(() => null);
+        if (active?.run && active.mode === 'practice') {
+            run = active.run;
+            chat = active.transcript.map(t => ({ who: /interview|agent|screener/i.test(t.who) ? 'Interviewer' : 'You', text: t.text })).filter(t => t.text);
+        }
+    }
     const pane = h('div', { class: 'splitpane mt-6' });
     const left = h('div', { class: 'pane' });
     /* The toggle shows the mode actually in effect. Choosing Verified opens
@@ -1072,6 +1103,7 @@ async function renderInterview(content) {
             input.addEventListener('keydown', e => { if (e.key === 'Enter')
                 send.click(); });
             left.append(h('div', { class: 'd-flex mt-4' }, input, send));
+            left.append(interviewTools({ setAnswer: t => { input.value = t; }, getAnswer: () => input.value, send: t => { input.value = t.replace(/\s+$/, ''); send.click(); } }));
             if (verified) {
                 const stop = h('button', { class: 'btn mt-4' }, 'Withdraw consent and stop');
                 stop.addEventListener('click', async () => {

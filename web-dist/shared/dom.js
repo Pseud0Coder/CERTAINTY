@@ -185,6 +185,13 @@ const ICONS = {
     plus: 'M8 3v10M3 8h10',
     arrow: 'M3 8h10M9 4l4 4-4 4',
     copy: 'M5.5 5.5h7v8h-7zM3.5 10.5v-8h7',
+    settings: 'M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1',
+    answers: 'M2.5 4.5h7v7h-7zM9.5 7l4-2v6l-4-2',
+    pools: 'M3 3.5h10M3 8h10M3 12.5h6',
+    messages: 'M2.5 3.5h11v7h-6l-3 3v-3h-2z',
+    meetings: 'M3 4.5h10v9H3zM3 7.5h10M5.5 2.5v3M10.5 2.5v3',
+    assessments: 'M4 2.5h8v11H4zM6 6.5l1 1 2-2M6 10.5h4',
+    privacy: 'M4.5 7.5h7v5.5h-7zM6 7.5V5.5a2 2 0 0 1 4 0v2',
 };
 export function icon(name, size = 16) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

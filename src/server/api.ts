@@ -8,9 +8,11 @@ import type { AtsDelivery, User, Role } from '../spine/types.ts';
 import {
   assertNoInternalFields, candidateSelfView, recruiterCandidateView, candidatePublic,
 } from '../spine/projections.ts';
-import { advance, advanceApplication, park } from '../spine/stages.ts';
+import { advance, advanceApplication, park, StageError } from '../spine/stages.ts';
 import { quarantine } from '../spine/quarantine.ts';
 import { assertModule, MODULES, invoice } from '../spine/billing.ts';
+import { ALLOWED_MEDIA, MAX_BLOB_BYTES, tenantOfRef, type BlobStore } from '../spine/blob.ts';
+import { MediaError } from '../spine/media.ts';
 import {
   livekitConfigFromEnv, voiceChain, mintVoiceToken, verifyVoiceWebhook,
   ingestVoicePayload, VoiceError,
@@ -83,13 +85,16 @@ export class ApiError extends Error {
 
 /* `fetch` is injectable so connector tests never touch the network. `llm` is
    optional: absent, every model path fails closed to its scripted fallback. */
-export interface ApiDeps { store: Store; engine: Engine; fetch?: FetchLike; llm?: LlmProvider }
+export interface ApiDeps { store: Store; engine: Engine; fetch?: FetchLike; llm?: LlmProvider; blobs?: BlobStore }
 
 interface ReqCtx {
   deps: ApiDeps; user: User; csrf: string; ctx: Ctx;
   params: Record<string, string>; body: any;
   query: (k: string) => string | null;
   send: (status: number, data: unknown) => void;
+  /* Binary responses (recordings). Handlers set their own headers. */
+  sendRaw: (status: number, headers: Record<string, string | number>, body: Buffer) => void;
+  header: (name: string) => string | undefined;
 }
 
 type Handler = (r: ReqCtx) => Promise<void> | void;
@@ -98,6 +103,8 @@ const routes: Array<{ method: string; re: RegExp; roles: Role[] | null; handler:
 const DEFAULT_MAX_BODY = 2_000_000;
 /* Base64 inflates by a third; document routes get room for one file. */
 const UPLOAD_MAX_BODY = Math.ceil(MAX_DOCUMENT_BYTES / 3) * 4 + 64_000;
+/* One answer recording, base64 in JSON. */
+const MEDIA_MAX_BODY = Math.ceil(25 * 1024 * 1024 / 3) * 4 + 64_000;
 function route(method: string, pattern: string, roles: Role[] | null, handler: Handler, opts: { maxBody?: number } = {}): void {
   const re = new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$');
   routes.push({ method, re, roles, handler, maxBody: opts.maxBody ?? DEFAULT_MAX_BODY });
@@ -488,6 +495,20 @@ route('POST', '/api/flows/:flowId/start/:candidateId', ['recruiter', 'hr', 'admi
   r.send(200, { run });
 });
 
+/* The candidate's running session for a flow, with what has been said so far,
+   so leaving the page or reloading resumes it instead of locking the flow. */
+route('GET', '/api/candidate/flows/:flowId/active', ['candidate'], r => {
+  const candidateId = candidateIdFor(r);
+  const run = r.deps.store.flowRuns(r.ctx, candidateId)
+    .find(x => x.flowId === r.params.flowId && (x.status === 'running' || x.status === 'awaiting_human'));
+  if (!run) { r.send(200, { run: null }); return; }
+  const session = r.deps.store.sessions(r.ctx, candidateId).find(x => x.flowRunId === run.id) ?? null;
+  r.send(200, {
+    run, mode: session?.mode ?? null,
+    transcript: (session?.transcript ?? []).map(t => ({ who: t.who, text: t.text })),
+  });
+});
+
 route('POST', '/api/candidate/flows/:flowId/start', ['candidate'], async r => {
   const candidateId = candidateIdFor(r);
   /* The screener flow is gated by the practice module; studios gate by name. */
@@ -510,6 +531,12 @@ route('POST', '/api/candidate/flows/:flowId/start', ['candidate'], async r => {
     if (!practice && journey.interview === 'locked') throw new ApiError(409, 'interview_locked');
   }
 
+  /* LinkedIn sections are written one request at a time, so a run that is
+     still open is simply continued rather than refused. */
+  if (r.params.flowId === 'linkedin_studio') {
+    const open = r.deps.store.flowRuns(r.ctx, candidateId).find(x => x.flowId === 'linkedin_studio' && (x.status === 'running' || x.status === 'awaiting_human'));
+    if (open) { r.send(200, { run: open, resumed: true }); return; }
+  }
   const run = await r.deps.engine.startRun(r.ctx, {
     flowId: r.params.flowId!, candidateId, actorRole: 'candidate', actor: r.user.displayName,
     mode: r.body?.mode === 'practice' ? 'practice' : undefined,
@@ -1180,7 +1207,8 @@ route('GET', '/api/admin/flows', ['admin'], r => {
 });
 route('POST', '/api/admin/retention/run', ['admin'], r => {
   const affected = applyRetention(r.deps.store);
-  r.send(200, { affected });
+  const blobsRemoved = r.deps.blobs ? r.deps.blobs.sweep(r.deps.store.allMediaRefs(), 0) : 0;
+  r.send(200, { affected, blobsRemoved });
 });
 
 /* ---------- admin: ATS integrations and the delivery log (ADR-0033) ---------- */
@@ -1192,9 +1220,11 @@ function atsDeliveryView(d: AtsDelivery): Record<string, unknown> {
   };
 }
 route('GET', '/api/admin/ats', ['admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'ats');
   r.send(200, { integrations: r.deps.store.atsIntegrations(r.ctx).map(atsIntegrationView) });
 });
 route('POST', '/api/admin/ats', ['admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'ats');
   try {
     const integration = createAtsIntegration(r.deps.store, r.ctx, {
       provider: String(r.body?.provider ?? 'generic'),
@@ -1209,6 +1239,7 @@ route('POST', '/api/admin/ats', ['admin'], r => {
   }
 });
 route('POST', '/api/admin/ats/:id/active', ['admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'ats');
   try {
     const integration = setAtsIntegrationActive(r.deps.store, r.ctx, r.params.id!,
       r.body?.active !== false, r.user.displayName);
@@ -1219,6 +1250,7 @@ route('POST', '/api/admin/ats/:id/active', ['admin'], r => {
   }
 });
 route('DELETE', '/api/admin/ats/:id', ['admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'ats');
   try {
     deleteAtsIntegration(r.deps.store, r.ctx, r.params.id!, r.user.displayName);
     r.send(200, { ok: true });
@@ -1230,6 +1262,7 @@ route('DELETE', '/api/admin/ats/:id', ['admin'], r => {
 /* A signed test event against the integration, so an admin can prove the
    wiring before trusting it with a real stage event. */
 route('POST', '/api/admin/ats/:id/test', ['admin'], async r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'ats');
   try {
     const delivery = await deliverAtsEvent(r.deps.store, r.ctx, r.deps.fetch ?? fetch, {
       integrationId: r.params.id!, event: 'test', payload: testPayload(),
@@ -1243,6 +1276,7 @@ route('POST', '/api/admin/ats/:id/test', ['admin'], async r => {
   }
 });
 route('POST', '/api/admin/ats/deliveries/:id/retry', ['admin'], async r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'ats');
   const delivery = r.deps.store.atsDelivery(r.ctx, r.params.id!);
   if (!delivery) throw new ApiError(404, 'not_found');
   const candidateId = (delivery.payload as { candidate?: { id?: string } } | null)?.candidate?.id ?? null;
@@ -1258,6 +1292,7 @@ route('POST', '/api/admin/ats/deliveries/:id/retry', ['admin'], async r => {
   }
 });
 route('GET', '/api/admin/ats/deliveries', ['admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'ats');
   r.send(200, { deliveries: r.deps.store.atsDeliveries(r.ctx).map(atsDeliveryView) });
 });
 
@@ -1298,6 +1333,7 @@ route('GET', '/api/gdpr/export', ['candidate', 'admin'], r => {
 route('POST', '/api/gdpr/erase', ['candidate', 'admin'], r => {
   const candidateId = candidateIdFor(r, r.body?.candidateId ?? undefined);
   gdprErase(r.deps.store, r.ctx, candidateId, r.user.displayName);
+  r.deps.blobs?.sweep(r.deps.store.allMediaRefs(), 0);
   r.send(200, { ok: true });
 });
 
@@ -1517,7 +1553,11 @@ route('POST', '/api/meetings/:id/calendar', STAFF, async r => {
 });
 route('GET', '/api/candidate/meetings', ['candidate'], r => {
   const candidateId = candidateIdFor(r);
-  r.send(200, { meetings: r.deps.store.meetings(r.ctx, { candidateId }) });
+  /* The candidate sees when and where, not the agency's internal history. */
+  r.send(200, { meetings: r.deps.store.meetings(r.ctx, { candidateId }).map(m => ({
+    id: m.id, kind: m.kind, startsAt: m.startsAt, endsAt: m.endsAt, timezone: m.timezone, location: m.location, status: m.status,
+    title: m.requisitionId ? (r.deps.store.requisition(r.ctx, m.requisitionId)?.title ?? 'Interview') : 'Interview',
+  })) });
 });
 
 /* ---------- assessments (ADR-0024) ---------- */
@@ -1543,7 +1583,10 @@ route('POST', '/api/assessments/:id/rescore', STAFF, r => {
 
 route('GET', '/api/candidate/attempts', ['candidate'], r => {
   const candidateId = candidateIdFor(r);
-  r.send(200, { attempts: r.deps.store.attempts(r.ctx, { candidateId }).map(candidateAttemptView) });
+  r.send(200, { attempts: r.deps.store.attempts(r.ctx, { candidateId }).map(a => {
+    const asm = r.deps.store.assessment(r.ctx, a.assessmentId);
+    return { ...candidateAttemptView(a), title: asm?.title ?? 'Assessment', durationMinutes: asm?.durationMinutes ?? null, questionCount: asm?.questions.length ?? 0 };
+  }) });
 });
 route('POST', '/api/attempts/:id/start', ['candidate'], r => {
   const attempt = r.deps.store.attempt(r.ctx, r.params.id!);
@@ -1605,10 +1648,12 @@ route('GET', '/api/candidate/sessions/:id/notes', ['candidate'], r => {
 
 /* ---------- trust layer: proctoring reads and chunk blocks (ADR-0031/0032) ---------- */
 route('GET', '/api/recruiter/candidates/:id/proctoring', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'proctoring');
   if (!r.deps.store.candidate(r.ctx, r.params.id!)) throw new ApiError(404, 'not_found');
   r.send(200, proctorSummary(r.deps.store, r.ctx, r.params.id!));
 });
 route('GET', '/api/recruiter/candidates/:id/sessions/:sessionId/chunks', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'proctoring');
   try {
     r.send(200, { chunks: chunksForSession(r.deps.store, r.ctx, r.params.sessionId!) });
   } catch (e) {
@@ -1617,6 +1662,7 @@ route('GET', '/api/recruiter/candidates/:id/sessions/:sessionId/chunks', ['recru
   }
 });
 route('POST', '/api/recruiter/candidates/:id/sessions/:sessionId/chunks', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'proctoring');
   try {
     r.send(200, writeChunkArtifacts(r.deps.store, r.ctx, r.params.sessionId!, r.user.displayName));
   } catch (e) {
@@ -1634,6 +1680,7 @@ route('POST', '/api/recruiter/candidates/:id/sessions/:sessionId/chunks', ['recr
    rank, compile, request fresh answers. */
 
 route('GET', '/api/candidate/questions', ['candidate'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const bank = bankWithAnswerState(r.deps.store, r.ctx, candidateIdFor(r));
   const needle = r.query('q');
   const industry = r.query('industry');
@@ -1644,15 +1691,40 @@ route('GET', '/api/candidate/questions', ['candidate'], r => {
   r.send(200, { questions: filtered, bank: candidateQuestionBank(r.deps.store, r.ctx, { industry: industry ?? undefined, domain: domain ?? undefined, q: needle ?? undefined }) });
 });
 
+/* A recording is uploaded first (bytes, then a reference and hash), then the
+   answer names that reference. The reference must name this tenant and the
+   stored bytes must match the hash, so an answer can only ever point at a
+   recording this candidate's agency actually holds. */
+route('POST', '/api/candidate/answers/media', ['candidate'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
+  if (!r.deps.blobs) throw new ApiError(503, 'media_storage_unavailable');
+  const ext = ALLOWED_MEDIA[String(r.body?.mime ?? '').split(';')[0]!.trim().toLowerCase()];
+  if (!ext) throw new ApiError(400, 'media_type_unsupported');
+  const b64 = String(r.body?.dataBase64 ?? '');
+  if (!b64) throw new ApiError(400, 'empty_media');
+  const bytes = Buffer.from(b64, 'base64');
+  if (bytes.byteLength === 0) throw new ApiError(400, 'empty_media');
+  if (bytes.byteLength > MAX_BLOB_BYTES) throw new ApiError(413, 'media_too_large');
+  const info = r.deps.blobs.put(r.ctx.tenantId, bytes, ext);
+  r.send(200, { sha256: info.sha256, bytes: info.bytes, storageRef: info.ref });
+}, { maxBody: MEDIA_MAX_BODY });
+
 route('POST', '/api/candidate/answers', ['candidate'], r => {
-  const media = r.body?.media && typeof r.body.media === 'object'
-    ? {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
+  let media = null as null | { sha256: string; bytes: number; durationS: number; storageRef: string };
+  if (r.body?.media && typeof r.body.media === 'object') {
+    media = {
       sha256: String(r.body.media.sha256 ?? ''),
       bytes: Number(r.body.media.bytes ?? 0),
       durationS: Number(r.body.durationS ?? 0),
       storageRef: String(r.body.media.storageRef ?? ''),
+    };
+    if (!r.deps.blobs) throw new ApiError(503, 'media_storage_unavailable');
+    const ref = media.storageRef;
+    if (tenantOfRef(ref) !== r.ctx.tenantId || !ref.includes(media.sha256) || !r.deps.blobs.stat(ref)) {
+      throw new ApiError(400, 'media_not_uploaded');
     }
-    : null;
+  }
   const result = recordAnswer(r.deps.store, r.ctx, candidateIdFor(r), {
     questionId: String(r.body?.questionId ?? ''),
     transcript: String(r.body?.transcript ?? ''),
@@ -1665,11 +1737,48 @@ route('POST', '/api/candidate/answers', ['candidate'], r => {
   });
 });
 
+/* Playback. The candidate plays their own recording; staff play a recording
+   only while it is published for a role and only inside their own tenant.
+   Range requests are honoured so the browser can seek. */
+route('GET', '/api/answers/:id/media', ['candidate', 'recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
+  const answer = r.deps.store.answer(r.ctx, r.params.id!);
+  if (!answer) throw new ApiError(404, 'not_found');
+  if (r.user.role === 'candidate') {
+    if (answer.candidateId !== candidateIdFor(r)) throw new ApiError(404, 'not_found');
+  } else if (answer.visibility !== 'role_published') throw new ApiError(404, 'not_found');
+  const media = answer.mediaId ? r.deps.store.media(r.ctx, answer.mediaId) : null;
+  if (!media || !r.deps.blobs || tenantOfRef(media.storageRef) !== r.ctx.tenantId) throw new ApiError(404, 'no_recording');
+  const buf = r.deps.blobs.read(media.storageRef);
+  if (!buf) throw new ApiError(404, 'no_recording');
+  const type = media.storageRef.endsWith('.mp4') ? 'video/mp4' : media.storageRef.endsWith('.m4a') ? 'audio/mp4' : media.storageRef.endsWith('.ogg') ? 'audio/ogg' : 'video/webm';
+  const base = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(r.header('range') ?? '');
+  if (range) {
+    const start = range[1] ? Number(range[1]) : 0;
+    const end = range[2] ? Math.min(Number(range[2]), buf.byteLength - 1) : buf.byteLength - 1;
+    if (start > end || start >= buf.byteLength) { r.sendRaw(416, { ...base, 'Content-Range': `bytes */${buf.byteLength}` }, Buffer.alloc(0)); return; }
+    r.sendRaw(206, { ...base, 'Content-Range': `bytes ${start}-${end}/${buf.byteLength}`, 'Content-Length': end - start + 1 }, buf.subarray(start, end + 1));
+    return;
+  }
+  r.sendRaw(200, { ...base, 'Content-Length': buf.byteLength }, buf);
+});
+
 route('GET', '/api/candidate/answers', ['candidate'], r => {
-  r.send(200, { answers: answersForCandidate(r.deps.store, r.ctx, candidateIdFor(r)) });
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
+  const store = r.deps.store;
+  /* `playable` says a recording can really be fetched (seeded answers carry a
+     reference but no file), so the page never shows a broken player. */
+  const answers = answersForCandidate(store, r.ctx, candidateIdFor(r)).map(a => {
+    const full = store.answer(r.ctx, a.id);
+    const media = full?.mediaId ? store.media(r.ctx, full.mediaId) : null;
+    return { ...a, playable: !!(media && r.deps.blobs?.stat(media.storageRef)) };
+  });
+  r.send(200, { answers });
 });
 
 route('POST', '/api/candidate/answers/:id/visibility', ['candidate'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const answer = r.deps.store.answer(r.ctx, r.params.id!);
   if (!answer || answer.candidateId !== candidateIdFor(r)) throw new ApiError(404, 'not_found');
   r.send(200, { answer: setAnswerVisibility(r.deps.store, r.ctx, r.params.id!,
@@ -1677,21 +1786,26 @@ route('POST', '/api/candidate/answers/:id/visibility', ['candidate'], r => {
 });
 
 route('DELETE', '/api/candidate/answers/:id', ['candidate'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const answer = r.deps.store.answer(r.ctx, r.params.id!);
   if (!answer || answer.candidateId !== candidateIdFor(r)) throw new ApiError(404, 'not_found');
+  const mediaRef = answer.mediaId ? r.deps.store.media(r.ctx, answer.mediaId)?.storageRef : null;
   revokeAnswer(r.deps.store, r.ctx, r.params.id!, r.user.displayName);
+  if (mediaRef && r.deps.blobs) r.deps.blobs.remove(mediaRef);
   r.send(200, { revoked: true });
 });
 
 /* The candidate's own heatmap: every signal kind, because it is their data
    and their coaching surface (ADR-0036's audience partition). */
 route('GET', '/api/candidate/heatmap', ['candidate'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   r.send(200, { heatmap: signalHeatmap(r.deps.store, r.ctx, candidateIdFor(r), 'self'), label: 'machine signal' });
 });
 
 /* The candidate's job browse: open requisitions with their attached active
    pools, the entry point into recording answers per question. */
 route('GET', '/api/candidate/jobs', ['candidate'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const pools = r.deps.store.pools(r.ctx).filter(p => p.status === 'active');
   const jobs = r.deps.store.requisitions(r.ctx).filter(q => q.status === 'open').map(q => {
     const attached = pools.filter(p => p.requisitionId === q.id)
@@ -1705,6 +1819,7 @@ route('GET', '/api/candidate/jobs', ['candidate'], r => {
 });
 
 route('GET', '/api/questions', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   r.send(200, { questions: r.deps.store.questionBank(r.ctx).map(q => ({
     id: q.id, canonical: q.canonical, origin: q.origin, industry: q.industry,
     domain: q.domain, topic: q.topic, difficulty: q.difficulty, aliases: q.aliases.length,
@@ -1712,6 +1827,7 @@ route('GET', '/api/questions', ['recruiter', 'hr', 'admin'], r => {
 });
 
 route('POST', '/api/pools', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const raw = Array.isArray(r.body?.questions) ? r.body.questions.map((q: unknown) => String(q)) : [];
   r.send(200, { pool: poolView(submitPool(r.deps.store, r.ctx, {
     name: String(r.body?.name ?? ''),
@@ -1722,30 +1838,36 @@ route('POST', '/api/pools', ['recruiter', 'hr', 'admin'], r => {
 });
 
 route('GET', '/api/pools', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   r.send(200, { pools: r.deps.store.pools(r.ctx).map(poolView) });
 });
 
 route('GET', '/api/pools/:id', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const pool = r.deps.store.pool(r.ctx, r.params.id!);
   if (!pool) throw new ApiError(404, 'not_found');
   r.send(200, { pool: poolView(pool), items: pool.items });
 });
 
 route('POST', '/api/pools/:id/approve', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   r.send(200, { pool: poolView(approvePool(r.deps.store, r.ctx, r.params.id!, r.user.displayName)) });
 });
 
 route('POST', '/api/pools/:id/retire', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   r.send(200, { pool: poolView(retirePool(r.deps.store, r.ctx, r.params.id!, r.user.displayName)) });
 });
 
 /* The backend search: candidates ranked by coverage, match quality and
    freshness over their published answers, question-to-question. */
 route('POST', '/api/pools/:id/match', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   r.send(200, { ranking: rankCandidates(r.deps.store, r.ctx, r.params.id!) });
 });
 
 route('POST', '/api/pools/:id/match/:candidateId', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   r.send(200, { match: matchPoolForCandidate(r.deps.store, r.ctx, r.params.id!, r.params.candidateId!) });
 });
 
@@ -1754,6 +1876,7 @@ route('POST', '/api/pools/:id/match/:candidateId', ['recruiter', 'hr', 'admin'],
    the ATS. Rendering a video file is a post-funding decision; the manifest
    is the deliverable. */
 route('POST', '/api/pools/:id/compile', ['recruiter', 'hr', 'admin'], async r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const compile = compileProfile(r.deps.store, r.ctx, r.params.id!, String(r.body?.candidateId ?? ''),
     undefined, r.user.displayName);
   try {
@@ -1765,12 +1888,14 @@ route('POST', '/api/pools/:id/compile', ['recruiter', 'hr', 'admin'], async r =>
 });
 
 route('GET', '/api/profiles/:id', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   r.send(200, { reel: compiledProfileView(r.deps.store, r.ctx, r.params.id!) });
 });
 
 /* The other branch of the recruiter's decision: request fresh answers on
    the pool, all or selected. Clearing for round 2 stays the stage advance. */
 route('POST', '/api/pools/:id/request/:candidateId', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const questionIds = Array.isArray(r.body?.questionIds) ? r.body.questionIds.map((q: unknown) => String(q)) : 'all';
   r.send(200, requestPoolAnswers(r.deps.store, r.ctx, r.params.id!, r.params.candidateId!,
     questionIds as string[] | 'all', r.user.displayName));
@@ -1780,6 +1905,7 @@ route('POST', '/api/pools/:id/request/:candidateId', ['recruiter', 'hr', 'admin'
    The deterministic verbosity signal computed at answer write and can never
    be posted here. */
 route('POST', '/api/answers/:id/signals', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const batch = Array.isArray(r.body?.signals) ? r.body.signals : [];
   r.send(200, ingestSignals(r.deps.store, r.ctx, r.params.id!, batch, r.user.displayName));
 });
@@ -1787,6 +1913,7 @@ route('POST', '/api/answers/:id/signals', ['recruiter', 'hr', 'admin'], r => {
 /* The recruiter signal view: transcript-grounded kinds only, on published
    answers only. Self-only kinds are filtered in the module, not here. */
 route('GET', '/api/recruiter/candidates/:id/signals', ['recruiter', 'hr', 'admin'], r => {
+  assertModule(r.deps.store, r.ctx.tenantId, 'library');
   const published = r.deps.store.answers(r.ctx, { candidateId: r.params.id! })
     .filter(a => a.visibility === 'role_published');
   const answers = published.map(a => ({
@@ -1851,6 +1978,7 @@ route('POST', '/api/applications/:id/advance', STAFF, async r => {
     }
     r.send(200, { stage });
   } catch (e) {
+    if (e instanceof StageError) throw e;
     throw new ApiError(409, e instanceof Error ? e.message.toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, '') : 'advance_failed');
   }
 });
@@ -1962,7 +2090,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, deps:
       if (e instanceof ProctorError) {
         const status = e.code === 'missing_candidate_id' ? 400
           : e.code === 'candidate_not_found' ? 404
-          : e.code === 'event_refused' ? 422 : 409;
+          : e.code === 'event_refused' ? 422
+          : e.code === 'module_not_entitled' ? 402 : 409;
         send(status, { error: e.code });
         return true;
       }
@@ -1997,15 +2126,23 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, deps:
     if (auth.user.mustChangePassword && !PASSWORD_GATE_ALLOWED.has(url.pathname)) {
       throw new ApiError(403, 'password_change_required');
     }
+    /* Any route addressed at a candidate (path id or :candidateId) answers 404
+       when that candidate is not in the caller's tenant, before any handler
+       runs: unknown and foreign ids are indistinguishable. */
+    const addressed = /^\/api\/recruiter\/candidates\/[^/]+\//.test(url.pathname) ? params.id : params.candidateId;
+    if (addressed && !deps.store.candidate({ tenantId: auth.user.tenantId }, addressed)) throw new ApiError(404, 'not_found');
     const body = req.method === 'POST' ? await readBody(req, match.maxBody) : {};
     await match.handler({
       deps, user: auth.user, csrf: auth.csrf,
       ctx: { tenantId: auth.user.tenantId },
       params, body, send,
+      sendRaw: (status, headers, buf) => { res.writeHead(status, headers); res.end(buf); },
+      header: (name: string) => { const v = req.headers[name.toLowerCase()]; return Array.isArray(v) ? v[0] : v; },
       query: (k: string) => url.searchParams.get(k),
     });
   } catch (e) {
     if (e instanceof ApiError) send(e.status, { error: e.code });
+    else if (e instanceof StageError) send(e.code.endsWith('not_found') ? 404 : 409, { error: e.code });
     else if (e instanceof HiringError) send(e.code === 'not_found' ? 404 : e.code === 'not_approver' ? 403 : 409, { error: e.code });
     else if (e instanceof OfferError) send(e.code.endsWith('not_found') ? 404 : e.code === 'not_approver' ? 403 : 409, { error: e.code });
     else if (e instanceof CommunicationError) send(e.code === 'not_found' || e.code === 'candidate_not_found' ? 404 : 409, { error: e.code });
@@ -2018,6 +2155,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, deps:
         : /invalid|_empty|_required|_too_large|_failed|question_not_found/.test(code) ? 400 : 409;
       send(status, { error: code });
     }
+    else if (e instanceof MediaError) send(e.code === 'media_not_found' ? 404 : 400, { error: e.code });
     else if (e instanceof Error && e.message.startsWith('module_not_entitled')) send(402, { error: e.message });
     else {
       send(500, { error: 'internal' });

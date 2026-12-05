@@ -1,0 +1,236 @@
+id,area,role,feature,layer,expected,status,evidence,defect,last_run
+A01,platform,public,Health check answers without login,api,200 ok:true,PASS,"{""ok"":true,""uptimeSec"":1,""db"":true,""model"":false}",,2026-12-05
+A02,platform,public,Public config exposes demo flag only,api,{demo:boolean},PASS,ok,,2026-12-05
+A03,auth,all,Login with demo password for each role,api,200 and session cookie,PASS,ok,,2026-12-05
+A04,auth,public,Wrong password is refused,api,401 invalid_credentials,PASS,ok,,2026-12-05
+A05,auth,public,Unauthenticated API call is refused,api,401,PASS,ok,,2026-12-05
+A06,auth,recruiter,Mutation without CSRF header is refused,api,403 csrf,PASS,ok,,2026-12-05
+A07,auth,all,"/api/me carries role, tenant, entitlements, stages, settings",api,projection per role,PASS,ok,,2026-12-05
+A08,auth,all,Password change rejects a wrong current password,api,4xx,PASS,ok,,2026-12-05
+A09,auth,public,Security headers on responses,api,"CSP, nosniff, frame deny",PASS,ok,,2026-12-05
+A10,auth,public,"Static apps are served (login, three apps, marketing)",api,200 html,PASS,ok,,2026-12-05
+A11,auth,public,Prompts and source are never served,api,404,PASS,ok,,2026-12-05
+A12,auth,candidate,Candidate cannot reach staff or admin routes,api,403,PASS,ok,,2026-12-05
+A13,auth,recruiter,Recruiter cannot reach admin routes,api,403,PASS,ok,,2026-12-05
+A14,auth,recruiter,Tenant isolation: other agency cannot read GenNext candidate,api,404/403,PASS,ok,,2026-12-05
+A15,auth,all,Logout ends the session,api,then 401,PASS,ok,,2026-12-05
+B01,screening,recruiter,Run a screening: CV text + JD text -> scorecard,api,"job done, result with overall and criteria",PASS,overall 3.5 Moderate Match,,2026-12-05
+B02,screening,recruiter,Missing must-have caps the result (Kubernetes absent),api,not Strong; capReason or must gap,PASS,ok,,2026-12-05
+B03,screening,recruiter,Every graded criterion with evidence quotes the CV verbatim,api,quote is substring of CV,PASS,4 quotes verified,,2026-12-05
+B04,screening,recruiter,Screening history lists the run,api,list includes id,PASS,ok,,2026-12-05
+B05,screening,recruiter,"Validation: missing CV, missing JD, too-short text",api,4xx with codes,PASS,ok,,2026-12-05
+B06,screening,recruiter,Unsupported upload type is refused,api,cv_unsupported_format,PASS,ok,,2026-12-05
+B07,screening,recruiter,Prompt injection in the CV is stripped and counted,api,injectionAttempts > 0,PASS,ok,,2026-12-05
+B08,screening,recruiter,Strong CV scores above a weak CV for the same JD,api,ordering,PASS,ok,,2026-12-05
+B09,screening,candidate,Candidate self-screening returns the candidate projection,api,audience candidate,PASS,ok,,2026-12-05
+B10,screening,recruiter,Screenings are private to their owner,api,other user 404,PASS,ok,,2026-12-05
+B11,screening,recruiter,Delete a screening,api,then 404,PASS,ok,,2026-12-05
+B12,screening,recruiter,Unknown job id answers cleanly,api,404,PASS,ok,,2026-12-05
+C01,batch,recruiter,Create a batch with a JD and queue CVs,api,"batch id, queue accepted",PASS,"{""item"":{""id"":""8a6678cb-0972-4d30-bded-3ae6c6fe2b18"",""name"":""Imran Sheikh"",""status"":""running""}}",,2026-12-05
+C02,batch,recruiter,Batch completes and ranks a leaderboard,api,leaderboard rows with rank and score,PASS,ok,,2026-12-05
+C03,batch,recruiter,Record a shortlist decision on a candidate,api,decision stored,PASS,ok,,2026-12-05
+C04,batch,recruiter,Open a batch item scorecard,api,screening projection,PASS,ok,,2026-12-05
+C05,batch,recruiter,Invalid decision value is refused,api,400,PASS,ok,,2026-12-05
+C06,batch,recruiter,Batch list and delete,api,listed then gone,PASS,ok,,2026-12-05
+C07,batch,candidate,Candidate cannot use batch screening,api,403,PASS,ok,,2026-12-05
+D01,pipeline,recruiter,Pipeline lists candidates with stage and open flags,api,candidates[] with stage,PASS,ok,,2026-12-05
+D02,pipeline,recruiter,Candidate detail is a projection with no internal fields,api,no passwordHash / tenant secrets,PASS,ok,,2026-12-05
+D03,pipeline,recruiter,"Candidate detail carries flags, artifacts, sessions",api,keys present,PASS,ok,,2026-12-05
+D04,pipeline,recruiter,Create a candidate (agency intake) with a one-time temporary password,api,201/200 with candidate and temp password,PASS,ok,,2026-12-05
+D05,pipeline,candidate,New candidate must change the temporary password on first login,api,mustChangePassword true,PASS,ok,,2026-12-05
+D06,pipeline,recruiter,Duplicate candidate email is refused,api,409/400,PASS,ok,,2026-12-05
+D07,pipeline,recruiter,Park and restore a candidate,api,parked flag toggles,PASS,ok,,2026-12-05
+D08,pipeline,recruiter,Advance a stage is a human action and is audited,api,"stage changes, audit row",PASS,ok,,2026-12-05
+D09,pipeline,recruiter,Flag actions: feed to candidate makes a to-do; discard resolves,api,task created for candidate,PASS,ok,,2026-12-05
+D10,pipeline,recruiter,Unknown flag action is refused,api,400,PASS,ok,,2026-12-05
+D11,pipeline,recruiter,Recruiter attaches a JD artifact to a candidate,api,artifact stored,PASS,ok,,2026-12-05
+D12,pipeline,recruiter,Recruiter insight view for a candidate,api,fit rows,FAIL,assertion failed,,2026-12-05
+D13,pipeline,recruiter,Journey view for a candidate,api,journey state,PASS,ok,,2026-12-05
+D14,builder,recruiter,Submission builder run start,api,run started or gated with a clear reason,PASS,"200 {""run"":{""id"":""79ff2870-207d-43c7-9813-32fe4c6d0ece"",""tenantId"":""9a69f0f5-3647-4d0b-8307-530d7a82776f",,2026-12-05
+D15,builder,recruiter,Builder state endpoint,api,run/qa/deliverables keys,PASS,ok,,2026-12-05
+D16,pipeline,recruiter,Other agency cannot act on this candidate,api,404/403,FAIL,/api/recruiter/candidates/b2b8d777-d8ac-4be2-b775-f8a037bec3f5/park -> 500,,2026-12-05
+E01,candidate,candidate,"Candidate home: record, tasks, stage",api,tasks and stage,PASS,ok,,2026-12-05
+E02,candidate,candidate,Mark a to-do done,api,task done,PASS,ok,,2026-12-05
+E03,candidate,candidate,Journey state for a candidate,api,gates present,PASS,ok,,2026-12-05
+E04,candidate,candidate,Journey gating: Owen (just starting) cannot open CV Station,api,409 journey_locked,PASS,ok,,2026-12-05
+E05,candidate,candidate,Upload a CV as PDF (document intake reads it into structured roles),api,"accepted, CV artifact stored",PASS,ok,,2026-12-05
+E06,candidate,candidate,"Onboarding: target role and company, LinkedIn text",api,onboarding complete,PASS,ok,,2026-12-05
+E07,candidate,candidate,Candidate profile page and share toggle,api,enable then disable share,PASS,ok,,2026-12-05
+E07b,candidate,public,Public profile page includes candidate email and phone from the CV (candidate approved sharing),api,decide: intended or minimise,MANUAL,Observed: public page carries email and phone. Product decision.,,2026-12-05
+E08,candidate,recruiter,Recruiter can revoke a candidate share link,api,link inactive,PASS,ok,,2026-12-05
+E09,connectors,candidate,"GitHub connector: link a username, receive a verification code",api,"linked with code, unverified",PASS,ok,,2026-12-05
+E10,connectors,candidate,GitHub sync degrades gracefully when GitHub is unreachable or code not in bio,api,"clean 4xx/5xx JSON error, no crash",PASS,"502 {""error"":""provider_error""}",,2026-12-05
+E11,connectors,candidate,Unknown provider is refused,api,400/404,PASS,ok,,2026-12-05
+E12,connectors,candidate,Disconnect a connector,api,unlinked,PASS,ok,,2026-12-05
+E13,connectors,candidate,"LeetCode, HackerRank and others are placeholders, not silently working",api,provider list is explicit,PASS,"github,leetcode",,2026-12-05
+E14,consent,candidate,Consent list and withdrawal,api,withdrawn timestamp set,PASS,ok,,2026-12-05
+E15,consent,candidate,Cannot withdraw someone else's consent,api,404/403,PASS,ok,,2026-12-05
+F01,agents,candidate,CV Station: start a role session (scripted agent),api,run created with first question,PASS,ok,,2026-12-05
+F02,agents,candidate,CV Station: answer turns until handoff block is produced,api,run completes with handoff artifact,PASS,"turns 6, done=false",,2026-12-05
+F03,agents,candidate,LinkedIN Lab: start generation,api,run created or gated clearly,PASS,200,,2026-12-05
+F04,agents,candidate,Mock interview (practice mode) starts and asks a first question,api,run with agent message,PASS,ok,,2026-12-05
+F05,agents,candidate,Round 1 verified interview requires the interview gate,api,locked for Nadia (needs CV + LinkedIn),PASS,ok,,2026-12-05
+F06,agents,candidate,LiveKit voice token is refused cleanly when voice is not configured,api,"503/501 error code, not a crash",PASS,"503 {""error"":""livekit_not_configured""}",,2026-12-05
+F07,agents,recruiter,Recruiter can start a flow for a candidate and resume a gate,api,run created,PASS,200,,2026-12-05
+F08,agents,candidate,Candidate cannot read another candidate run,api,403/404,PASS,ok,,2026-12-05
+G01,hiring,recruiter,Requisition list with stages and tenant settings,api,"requisitions[], stages[]",PASS,ok,,2026-12-05
+G02,hiring,recruiter,Create a requisition as draft with must-haves,api,status draft,PASS,ok,,2026-12-05
+G03,hiring,recruiter,Requisition validation: title required,api,4xx title_required,PASS,ok,,2026-12-05
+G04,hiring,recruiter,Update a draft requisition,api,title changes,PASS,ok,,2026-12-05
+G05,hiring,recruiter,Submit for approval,api,pending_approval,PASS,ok,,2026-12-05
+G06,hiring,recruiter,Recruiter cannot approve (HR/admin only),api,403,PASS,ok,,2026-12-05
+G07,hiring,admin,Admin sees pending approvals and approves,api,requisition opens,PASS,ok,,2026-12-05
+G08,hiring,admin,Invalid decision value refused,api,400,PASS,ok,,2026-12-05
+G09,hiring,recruiter,Apply an existing candidate to a requisition and get a score,api,application with score,PASS,ok,,2026-12-05
+G10,hiring,recruiter,Applying twice de-duplicates,api,dedup true,PASS,ok,,2026-12-05
+G11,hiring,recruiter,Bulk add candidate rows: one bad row does not fail the batch,api,per-row results,PASS,"{""created"":1,""attached"":0,""skipped"":0,""errors"":1,""applicationIds"":[""484db048-828e-4df5-b576-bb939dfaddad""]}",,2026-12-05
+G12,hiring,recruiter,"Bulk CV upload: read, create candidate, score",api,created or dedup with score,PASS,Imran Sheikh score 28 parsedBy scripted,,2026-12-05
+G13,hiring,recruiter,Bulk upload refuses an unreadable file before creating a candidate,api,400,PASS,ok,,2026-12-05
+G14,hiring,recruiter,Override a score is a human action with a reason,api,adjust applied,PASS,ok,,2026-12-05
+G15,hiring,recruiter,Override without a reason is refused,api,4xx,PASS,ok,,2026-12-05
+G16,hiring,recruiter,Rescore a requisition after edits,api,200,PASS,ok,,2026-12-05
+G17,hiring,recruiter,Advance an application one stage,api,stage returned,PASS,ok,,2026-12-05
+G18,hiring,recruiter,"Advance an unknown or foreign application is a 404, not a 409",api,404,FAIL,"foreign application: expected 404, got 409",,2026-12-05
+G19,hiring,admin,HR reports,api,report data,PASS,ok,,2026-12-05
+G20,hiring,recruiter,Close a requisition,api,closed,PASS,ok,,2026-12-05
+G21,hiring,recruiter,Foreign requisition is invisible to another agency,api,404/403,PASS,ok,,2026-12-05
+H01,offers,recruiter,Create an offer draft for an application with a generated letter,api,draft with version 1,PASS,ok,,2026-12-05
+H02,offers,recruiter,Second offer for the same application is refused,api,409/400,PASS,ok,,2026-12-05
+H03,offers,recruiter,Edit a draft appends a version,api,2 versions,PASS,ok,,2026-12-05
+H04,offers,recruiter,Submit for approval; recruiter cannot approve or send before approval,api,pending; send refused,PASS,ok,,2026-12-05
+H05,offers,admin,"HR/admin approves, recruiter sends",api,status sent,PASS,ok,,2026-12-05
+H06,offers,candidate,Candidate sees only their own offer and no internal approvals,api,offer view without internals,PASS,ok,,2026-12-05
+H07,offers,candidate,Candidate accepts the offer,api,status accepted,PASS,ok,,2026-12-05
+H08,offers,candidate,Another candidate cannot respond to someone's offer,api,404,PASS,ok,,2026-12-05
+I01,messages,recruiter,Queue a templated message (status update) to a candidate,api,queued message,PASS,ok,,2026-12-05
+I02,messages,recruiter,Message without candidate is refused,api,400,PASS,ok,,2026-12-05
+I03,messages,recruiter,"Sending with no transport configured fails closed: stays queued, reported",api,no silent drop,PASS,"{""sent"":0,""failed"":0,""queued"":3,""provider"":null}",,2026-12-05
+I04,messages,recruiter,Inbound message recorded and visible to the candidate,api,listed,PASS,ok,,2026-12-05
+I05,messages,recruiter,Escalate a message to a human,api,escalated,PASS,ok,,2026-12-05
+I06,scheduling,recruiter,Propose interview slots from availability windows,api,slots[],PASS,ok,,2026-12-05
+I07,scheduling,recruiter,"Create, confirm and read a meeting with an ICS file",api,confirmed + ICS,PASS,ok,,2026-12-05
+I08,scheduling,recruiter,Meeting with end before start is refused,api,400,PASS,ok,,2026-12-05
+I09,scheduling,recruiter,"Reschedule, then candidate sees it",api,new time,PASS,ok,,2026-12-05
+I10,scheduling,recruiter,Calendar push fails closed without a calendar provider; meeting remains,api,clean result,PASS,"{""pushed"":false,""eventId"":null}",,2026-12-05
+I11,scheduling,recruiter,Complete and cancel meetings,api,status changes,PASS,ok,,2026-12-05
+J01,assessments,recruiter,Create a quiz with an answer key,api,assessment stored,PASS,ok,,2026-12-05
+J02,assessments,recruiter,Assessment requires a title and at least one question,api,400,PASS,ok,,2026-12-05
+J03,assessments,recruiter,Invite a candidate to an attempt,api,attempt invited,PASS,ok,,2026-12-05
+J04,assessments,candidate,Candidate starts an attempt and sees questions without the answer key,api,no correct field,PASS,ok,,2026-12-05
+J05,assessments,candidate,Submit answers: scored in code,api,score computed,PASS,ok,,2026-12-05
+J06,assessments,recruiter,Recruiter sees the scored attempt,api,attempt listed,PASS,ok,,2026-12-05
+J07,assessments,candidate,Candidate cannot open another candidate's attempt,api,404,PASS,ok,,2026-12-05
+J08,assessments,recruiter,Rescore an assessment,api,200,PASS,ok,,2026-12-05
+K01,admin,admin,"Audit log lists actions, newest relevant first, no secrets",api,audit rows,PASS,ok,,2026-12-05
+K02,admin,admin,Audit is tenant scoped,api,no other tenant rows,PASS,ok,,2026-12-05
+K03,admin,admin,"Entitlements list all modules including library, proctoring, ats",api,module rows,PASS,ok,,2026-12-05
+K04,admin,admin,Turning a module off blocks its feature immediately; turning on restores,api,practice off -> 403 for candidate,PASS,ok,,2026-12-05
+K05,admin,admin,Library module off blocks the question library routes,api,403 for candidate answers and recruiter pools,FAIL,"answers 200, pools 200",,2026-12-05
+K06,admin,admin,Proctoring and ATS modules gate their routes,api,403 when off,FAIL,"ats 200, proctoring 200",,2026-12-05
+K07,admin,admin,Usage and invoice include new modules with prices,api,invoice lines,PASS,ok,,2026-12-05
+K08,admin,admin,Users list shows staff and candidates without password data,api,users,PASS,ok,,2026-12-05
+K09,admin,admin,Tenant settings: switch hiring model and timezone,api,settings persist,PASS,ok,,2026-12-05
+K10,admin,admin,Invalid hiring model is refused,api,400,PASS,ok,,2026-12-05
+K11,admin,admin,"Flow definitions list (research, builder, screener, studios)",api,>=5 flows,PASS,ok,,2026-12-05
+K12,admin,admin,Run retention sweep,api,200 with counts,PASS,"{""affected"":0}",,2026-12-05
+K13,admin,candidate,GDPR export returns the candidate their own data only,api,"own record, no other tenant data",PASS,ok,,2026-12-05
+K14,admin,candidate,GDPR erase removes a candidate and their login,api,login fails after erase,PASS,ok,,2026-12-05
+K15,admin,candidate,A candidate cannot erase someone else's record,api,own only,PASS,ok,,2026-12-05
+L01,ats,admin,Create an integration; secret is write-only,api,projection has no secret,PASS,ok,,2026-12-05
+L02,ats,admin,"SSRF guard refuses localhost, private, link-local and metadata addresses",api,400 for each,PASS,ok,,2026-12-05
+L03,ats,admin,SSRF guard resists decimal/hex/short IP forms and DNS names that resolve to private space,api,4xx,PASS,ok,,2026-12-05
+L04,ats,admin,Short secret refused,api,4xx,PASS,ok,,2026-12-05
+L05,ats,admin,"Test delivery records an attempt (fails offline, never throws)",api,delivery row,PASS,ok,,2026-12-05
+L06,ats,admin,Pause and resume an integration,api,active toggles,PASS,ok,,2026-12-05
+L07,ats,admin,Retry a failed delivery is bounded,api,200/409,PASS,200,,2026-12-05
+L08,ats,admin,Integrations are tenant scoped,api,other agency sees none,PASS,ok,,2026-12-05
+L09,ats,admin,Delete an integration,api,gone,PASS,ok,,2026-12-05
+M01,library,candidate,"Browse the question bank (platform bank, search, taxonomy)",api,questions with domain/topic,PASS,ok,,2026-12-05
+M02,library,candidate,Candidate sees jobs and the pools they could answer for,api,jobs[],PASS,ok,,2026-12-05
+M03,library,candidate,"Record an answer: per-answer consent, private by default",api,"answerId, consentId, visibility private",PASS,ok,,2026-12-05
+M04,library,candidate,"Answer needs a known question, a transcript and a duration cap",api,4xx,FAIL,"{""questionId"":""1014ae9a-59bb-4ef6-a512-8912c9cdbdf4"",""transc -> 200",,2026-12-05
+M05,library,candidate,Prompt injection inside a transcript is stripped and counted,api,injectionAttempts > 0,PASS,ok,,2026-12-05
+M06,library,candidate,Library shows freshness label and months,api,freshness fields,PASS,ok,,2026-12-05
+M07,library,candidate,Publish an answer for a role (sharing consent) and withdraw it,api,visibility toggles,PASS,ok,,2026-12-05
+M08,library,candidate,Another candidate cannot publish or delete someone else's answer,api,404,PASS,ok,,2026-12-05
+M09,library,candidate,Heatmap shows every signal kind to the candidate (self view),api,includes self-only kinds,PASS,ok,,2026-12-05
+M10,library,recruiter,Recruiter sees the platform bank read-only,api,questions[],PASS,ok,,2026-12-05
+M11,library,recruiter,"Submit a pool: pending review, duplicates collapse, injection stripped",api,pending_review,PASS,ok,,2026-12-05
+M12,library,recruiter,An unapproved pool never matches,api,match refused,PASS,ok,,2026-12-05
+M13,library,recruiter,Approve the pool (human gate),api,active,PASS,ok,,2026-12-05
+M14,library,recruiter,Unpublished answers never match; publish then match ranks with components,api,"coverage, quality, freshness, embedder version",PASS,ok,,2026-12-05
+M15,library,recruiter,"Compile a reel with provenance (recorded date, consent, similarity)",api,entries with provenance,PASS,ok,,2026-12-05
+M16,library,recruiter,Compiled profile is readable,api,200,PASS,ok,,2026-12-05
+M17,library,recruiter,Request fresh answers: lands as a candidate to-do,api,task for candidate,PASS,ok,,2026-12-05
+M18,library,recruiter,Retire a pool,api,retired,PASS,ok,,2026-12-05
+M19,library,recruiter,Pools are tenant scoped,api,other agency 404/empty,PASS,ok,,2026-12-05
+M20,library,recruiter,"Signals: grounded coherence claim accepted, ungrounded refused, self-only kind never reaches recruiter",api,partition holds,PASS,first ingest 200,,2026-12-05
+M21,library,recruiter,Verbosity is deterministic and cannot be posted by an analyzer,api,refused,PASS,ok,,2026-12-05
+M22,library,candidate,Delete an answer removes it and its media,api,gone,PASS,ok,,2026-12-05
+M23,library,candidate,Bytes of a recording can be uploaded and played back (media storage),api,POST media / GET media,FAIL,no media upload route: 404,,2026-12-05
+N01,proctoring,public,Webhook refuses unsigned requests,api,401/403,PASS,ok,,2026-12-05
+N02,proctoring,public,Webhook refuses a bad signature and a stale timestamp,api,401,PASS,ok,,2026-12-05
+N03,proctoring,recruiter,"Proctoring summary is a recruiter projection (identity, alerts, events)",api,summary fields,PASS,ok,,2026-12-05
+N04,proctoring,recruiter,"Chunk write refuses a session that is not verified, consented and complete",api,4xx,PASS,ok,,2026-12-05
+N05,proctoring,public,Signed event ingestion writes identity report / alert flag (positive path),api,artifact and flag created,MANUAL,Covered by tests/proctoring.test.ts (offline). Needs an active verified consented session; verify in the browser walk.,,2026-12-05
+N06,ats,admin,Signed outbound delivery succeeds to a live receiver,api,200 delivered with valid HMAC,MANUAL,Covered by tests/ats.test.ts with injected fetch; SSRF guard blocks local receivers by design. Verify against a public webhook.site URL.,,2026-12-05
+U001,login,public,Login page shows form and demo accounts,ui,"email, password, demo list",PASS,ok,,2026-12-05
+U002,login,public,Wrong password shows a readable error and stays on the page,ui,error text,PASS,ok,,2026-12-05
+U003,login,public,Demo account chip fills the form and signs in,ui,redirects to the role app,PASS,ok,,2026-12-05
+U004,login,public,Unauthenticated deep link redirects to login,ui,/login,PASS,ok,,2026-12-05
+U005,marketing,public,"Marketing page renders (home, pricing, demo)",ui,"headline, no overflow",PASS,ok,,2026-12-05
+U101,recruiter,recruiter,"Nav shows Screening, Requisitions, Pipeline, Submission builder, Notes",ui,all present,PASS,ok,,2026-12-05
+U102,recruiter,recruiter,"HR-only items (Approvals, Reports) are hidden from a recruiter",ui,absent,PASS,ok,,2026-12-05
+U103,recruiter,recruiter,Nav has Pools (question library) for recruiters,ui,Pools item present,NOT_BUILT,No Pools view in the recruiter app (API exists: /api/pools),,2026-12-05
+U104,recruiter,recruiter,Nav has Messages and Meetings,ui,items present,NOT_BUILT,No Messages / Meetings views (API exists),,2026-12-05
+U105,recruiter,recruiter,Nav has Assessments,ui,item present,NOT_BUILT,No Assessments view (API exists),,2026-12-05
+U110,screening,recruiter,"Single screening via the UI: paste CV and JD, run, see scorecard with radar and donut charts",ui,"score, charts, next steps",PASS,ok,,2026-12-05
+U111,screening,recruiter,Scorecard: recruiter and candidate next-step tabs switch,ui,tab content changes,PASS,ok,,2026-12-05
+U112,screening,recruiter,"Scorecard: ""Show the numbers"" reveals the chart data table",ui,table appears,PASS,ok,,2026-12-05
+U113,screening,recruiter,Recent screenings list shows the run and re-opens it,ui,history item opens,PASS,ok,,2026-12-05
+U114,screening,recruiter,Validation toast when CV is empty,ui,toast with message,PASS,ok,,2026-12-05
+U115,screening,recruiter,File upload path: PDF CV + PDF JD,ui,scorecard from files,PASS,ok,,2026-12-05
+U120,batch,recruiter,"Batch: upload JD + 3 CVs, start, queue progresses to a leaderboard with charts",ui,leaderboard rows and 3 charts,PASS,ok,,2026-12-05
+U121,batch,recruiter,Batch: keyboard S/M/P records decisions and the tallies update,ui,Shortlisted 1,PASS,ok,,2026-12-05
+U122,batch,recruiter,Batch: open a candidate scorecard from the table and go back,ui,scorecard shown,PASS,ok,,2026-12-05
+U130,pipeline,recruiter,Pipeline lists seeded candidates with stage and flag counts,ui,"Nadia, Owen, Priya",PASS,ok,,2026-12-05
+U131,pipeline,recruiter,"Candidate detail opens with flags, insights and transcript sections",ui,sections render,PASS,ok,,2026-12-05
+U132,pipeline,recruiter,Flag action: send to candidate creates a to-do,ui,flag actioned,PASS,ok,,2026-12-05
+U133,pipeline,recruiter,Add candidate modal creates a candidate and shows the one-time password,ui,credentials shown,PASS,ok,,2026-12-05
+U134,pipeline,recruiter,Advance and park controls exist and respond,ui,stage or parked state changes,PASS,ok,,2026-12-05
+U140,requisitions,recruiter,"Requisitions list and create form (must-haves, salary, approval)",ui,new requisition appears,PASS,ok,,2026-12-05
+U141,requisitions,recruiter,"Requisition detail: ranked pipeline, explanation dialog, bulk CV upload",ui,detail renders,PASS,ok,,2026-12-05
+U150,notes,recruiter,Notes view renders,ui,no error,PASS,ok,,2026-12-05
+U151,builder,recruiter,Submission builder view renders candidates,ui,no error,PASS,ok,,2026-12-05
+U152,theme,recruiter,Dark mode toggle switches the theme and persists on reload,ui,data-theme dark,PASS,ok,,2026-12-05
+U153,layout,recruiter,No horizontal overflow at desktop on every recruiter view,ui,scrollWidth <= viewport,PASS,ok,,2026-12-05
+U154,auth,recruiter,Sign out returns to login and kills the session,ui,/login,PASS,ok,,2026-12-05
+U160,layout,recruiter,"Phone width: screening, pipeline and requisitions have no horizontal overflow",ui,no overflow,PASS,ok,,2026-12-05
+U201,candidate,candidate,Candidate nav renders and Dashboard shows the journey,ui,journey steps,PASS,ok,,2026-12-05
+U202,candidate,candidate,Nav has Answers (question library),ui,item present,NOT_BUILT,No Answers view (API exists: /api/candidate/answers),,2026-12-05
+U203,candidate,candidate,Nav has Messages / Meetings / Assessments inbox,ui,items present,NOT_BUILT,"No candidate inbox for messages, meetings, assessments (APIs exist)",,2026-12-05
+U204,candidate,candidate,"Privacy: consents list/withdraw, export my data, erase my data",ui,Privacy view present,NOT_BUILT,"No privacy view (APIs exist: consents, gdpr export/erase)",,2026-12-05
+U210,candidate,candidate,"To-Do lists tasks; ""I have fixed this"" completes one",ui,open count drops,PASS,ok,,2026-12-05
+U211,screening,candidate,"Candidate screening: paste CV and JD, get candidate scorecard",ui,scorecard,PASS,ok,,2026-12-05
+U212,candidate,candidate,CV Station view lists the roles to rebuild,ui,roles and a start action,PASS,ok,,2026-12-05
+U213,agents,candidate,CV Station (assembled): download the CV as PDF and as DOCX,ui,two downloads with content,PASS,ok,,2026-12-05
+U214,agents,candidate,LinkedIN Lab view renders (gated or generator),ui,no error,PASS,ok,,2026-12-05
+U215,connectors,candidate,"Portfolio view: GitHub connector form, placeholders for LeetCode/HackerRank",ui,connector UI,PASS,ok,,2026-12-05
+U216,agents,candidate,"Interview view: practice mock interview available, round 1 gated by journey",ui,practice + gate message,PASS,ok,,2026-12-05
+U217,agents,candidate,"Practice interview: start, answer a question, interviewer replies with feedback",ui,reply appears,PASS,ok,,2026-12-05
+U218,interview,candidate,"Round 1 verified AI interview: voice/camera/mic capture, screen share, in-browser coding sandbox",ui,capture and sandbox present,NOT_BUILT,"Verified round runs as a text session; no camera, mic, screen share or code sandbox in the UI. LiveKit server hooks exist (token route) but no client.",,2026-12-05
+U220,candidate,candidate,Offers view renders (empty state or offer),ui,no error,PASS,ok,,2026-12-05
+U221,layout,candidate,No horizontal overflow on candidate views,ui,no overflow,PASS,ok,,2026-12-05
+U230,agents,candidate,"Onboarding: LinkedIn required, then Start research runs the Research agent and opens the dashboard",ui,research report on dashboard,PASS,ok,,2026-12-05
+U231,agents,candidate,"CV Station: start a role session, agent asks a question, candidate answers, agent follows up",ui,transcript grows,PASS,ok,,2026-12-05
+U232,agents,candidate,CV Station: a role session runs to a handoff block,ui,"bullets complete, handoff shown",PASS,ok,,2026-12-05
+U301,admin,admin,"Admin nav: Audit, Modules, Usage, Users, Flow builder",ui,all present,PASS,ok,,2026-12-05
+U302,admin,admin,Audit view lists events,ui,rows,PASS,ok,,2026-12-05
+U303,admin,admin,Modules view labels every module in product language (no raw ids),ui,no snake_case/ids,PASS,ok,,2026-12-05
+U304,admin,admin,Toggle a module off and on from the UI,ui,switch flips,PASS,ok,,2026-12-05
+U305,admin,admin,Usage and billing: invoice shows the new modules,ui,"library, proctoring, ats lines",PASS,ok,,2026-12-05
+U306,admin,admin,Users view lists users,ui,rows,PASS,ok,,2026-12-05
+U307,admin,admin,Flow builder lists flows,ui,flows,PASS,ok,,2026-12-05
+U308,admin,admin,Integrations view (ATS webhooks),ui,nav item present,NOT_BUILT,No Integrations view (API exists: /api/admin/ats),,2026-12-05
+U309,admin,admin,"Settings view (hiring model, timezone, retention run)",ui,nav item present,NOT_BUILT,"No Settings view (API exists: /api/admin/settings, /retention/run)",,2026-12-05
+U900,platform,all,"No server errors, page errors or console errors during the whole walk",ui,zero,PASS,ok,,2026-12-05

@@ -1,4 +1,7 @@
 /* Recruiter app. Dashboards render state; agents never touch the UI (A0). */
+import { renderPools, renderTrustPanel } from './library.js';
+import { renderMessages, renderMeetings } from './comms.js';
+import { renderAssessments } from './assessments.js';
 import { api, subscribe } from '../shared/api.js';
 import { h, mark, stamp, badge, toast, empty, clear, MARK_WORD, setWidthPct, setLeftPct, icon, avatar, railHead, railFoot, topbar, setCrumbs, setCrumbRoot, viewHeader, sealGauge, uploadDocument, filePicker, DOCUMENT_ERRORS } from '../shared/dom.js';
 import { renderScreening } from '../shared/screening.js';
@@ -14,8 +17,12 @@ const NAV = [
     { id: 'screening', label: 'Screening', module: 'pipeline', icon: 'audit' },
     { id: 'requisitions', label: 'Requisitions', module: 'pipeline', icon: 'resume' },
     { id: 'pipeline', label: 'Pipeline', module: 'pipeline', icon: 'pipeline' },
+    { id: 'pools', label: 'Pools', module: 'library', icon: 'pools' },
     { id: 'approvals', label: 'Approvals', module: 'pipeline', icon: 'audit', roles: ['hr', 'admin'] },
     { id: 'builder', label: 'Submission builder', module: 'builder', icon: 'builder', models: ['agency'] },
+    { id: 'messages', label: 'Messages', module: 'pipeline', icon: 'messages' },
+    { id: 'meetings', label: 'Meetings', module: 'pipeline', icon: 'meetings' },
+    { id: 'assessments', label: 'Assessments', module: 'pipeline', icon: 'assessments' },
     { id: 'notes', label: 'Notes', module: 'notes', icon: 'notes' },
     { id: 'reports', label: 'Reports', module: 'pipeline', icon: 'usage', roles: ['hr', 'admin'] },
 ];
@@ -99,6 +106,14 @@ async function renderView() {
             await renderBuilder(content);
         else if (view === 'notes')
             await renderNotes(content);
+        else if (view === 'pools')
+            await renderPools(content, { onCandidate: (cid) => { detailId = cid; view = 'detail'; renderShell(); void renderView(); }, onChange: () => renderView() });
+        else if (view === 'messages')
+            await renderMessages(content);
+        else if (view === 'meetings')
+            await renderMeetings(content, me.settings?.timezone ?? 'UTC');
+        else if (view === 'assessments')
+            await renderAssessments(content);
         else if (view === 'detail' && detailId)
             await renderDetail(content, detailId);
     }
@@ -263,6 +278,7 @@ async function renderDetail(content, id) {
     const panels = {};
     const tabDefs = [
         ['ins', 'Insights'], ['tr', 'Transcript'], ['fl', 'Gap flags', openFlags.length], ['nt', 'Notes'],
+        ...(entitled('library') || entitled('proctoring') ? [['tru', 'Trust']] : []),
     ];
     const tabEls = [];
     const select = (key, focus = false) => {
@@ -299,6 +315,8 @@ async function renderDetail(content, id) {
     panels['tr'] = renderTranscript(d);
     panels['fl'] = renderFlags(d, id);
     panels['nt'] = renderNotesPanel(d);
+    if (tabDefs.some(([k]) => k === 'tru'))
+        panels['tru'] = await renderTrustPanel(id, d.sessions);
     for (const [k] of tabDefs) {
         panels[k].setAttribute('role', 'tabpanel');
         panels[k].id = `panel-${k}`;
@@ -695,7 +713,11 @@ function showAddCandidate(done) {
             showCredentials(resp.credentials, done);
         }
         catch (e) {
-            toast(String(e.message) === 'email_exists' ? 'That email already has an account.' : String(e.message));
+            const msg = {
+                email_exists: 'That email already has an account.', invalid_email: 'Enter a valid email address.',
+                name_required: 'Enter the candidate’s full name.', role_required: 'Enter the role they are targeting.',
+            };
+            toast(msg[String(e.message)] ?? 'The candidate could not be created. Check the details and try again.');
         }
     });
     const cancel = h('button', { class: 'btn ml-2' }, 'Cancel');
