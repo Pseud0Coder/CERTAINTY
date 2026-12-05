@@ -1,4 +1,7 @@
 /* Recruiter app. Dashboards render state; agents never touch the UI (A0). */
+import { renderPools, renderTrustPanel } from './library.js';
+import { renderMessages, renderMeetings } from './comms.js';
+import { renderAssessments } from './assessments.js';
 import { api, subscribe } from '../shared/api.js';
 import { h, mark, stamp, badge, toast, empty, clear, MARK_WORD, setWidthPct, setLeftPct, icon, avatar,
   railHead, railFoot, topbar, setCrumbs, setCrumbRoot, viewHeader, sealGauge,
@@ -35,8 +38,12 @@ const NAV: Array<{ id: string; label: string; module: string; icon: IconName; ro
   { id: 'screening', label: 'Screening', module: 'pipeline', icon: 'audit' },
   { id: 'requisitions', label: 'Requisitions', module: 'pipeline', icon: 'resume' },
   { id: 'pipeline', label: 'Pipeline', module: 'pipeline', icon: 'pipeline' },
+  { id: 'pools', label: 'Pools', module: 'library', icon: 'pools' },
   { id: 'approvals', label: 'Approvals', module: 'pipeline', icon: 'audit', roles: ['hr', 'admin'] },
   { id: 'builder', label: 'Submission builder', module: 'builder', icon: 'builder', models: ['agency'] },
+  { id: 'messages', label: 'Messages', module: 'pipeline', icon: 'messages' },
+  { id: 'meetings', label: 'Meetings', module: 'pipeline', icon: 'meetings' },
+  { id: 'assessments', label: 'Assessments', module: 'pipeline', icon: 'assessments' },
   { id: 'notes', label: 'Notes', module: 'notes', icon: 'notes' },
   { id: 'reports', label: 'Reports', module: 'pipeline', icon: 'usage', roles: ['hr', 'admin'] },
 ];
@@ -106,6 +113,10 @@ async function renderView(): Promise<void> {
     else if (view === 'approvals') await renderApprovals(content, hiring);
     else if (view === 'builder') await renderBuilder(content);
     else if (view === 'notes') await renderNotes(content);
+    else if (view === 'pools') await renderPools(content, { onCandidate: (cid: string) => { detailId = cid; view = 'detail'; renderShell(); void renderView(); }, onChange: () => renderView() });
+    else if (view === 'messages') await renderMessages(content);
+    else if (view === 'meetings') await renderMeetings(content, (me.settings as { timezone?: string } | undefined)?.timezone ?? 'UTC');
+    else if (view === 'assessments') await renderAssessments(content);
     else if (view === 'detail' && detailId) await renderDetail(content, detailId);
   } catch (e) {
     content.append(empty('Something failed to load. The pipeline itself is code, so try again.'));
@@ -275,6 +286,7 @@ async function renderDetail(content: HTMLElement, id: string): Promise<void> {
   const panels: Record<string, HTMLElement> = {};
   const tabDefs: Array<[string, string, number?]> = [
     ['ins', 'Insights'], ['tr', 'Transcript'], ['fl', 'Gap flags', openFlags.length], ['nt', 'Notes'],
+    ...(entitled('library') || entitled('proctoring') ? [['tru', 'Trust'] as [string, string]] : []),
   ];
   const tabEls: HTMLElement[] = [];
   const select = (key: string, focus = false): void => {
@@ -307,6 +319,7 @@ async function renderDetail(content: HTMLElement, id: string): Promise<void> {
   panels['tr'] = renderTranscript(d);
   panels['fl'] = renderFlags(d, id);
   panels['nt'] = renderNotesPanel(d);
+  if (tabDefs.some(([k]) => k === 'tru')) panels['tru'] = await renderTrustPanel(id, d.sessions);
   for (const [k] of tabDefs) {
     panels[k]!.setAttribute('role', 'tabpanel');
     panels[k]!.id = `panel-${k}`;

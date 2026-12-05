@@ -1,5 +1,9 @@
 /* Candidate app. The accelerator journey, gated server-side:
    onboarding -> research -> role-by-role resume -> CV -> LinkedIn -> interview. */
+import { interviewTools } from './interview-tools.js';
+import { renderAnswers } from './answers.js';
+import { renderInbox } from './inbox.js';
+import { renderPrivacy } from './privacy.js';
 import { renderScreening } from '../shared/screening.js';
 import { api, subscribe } from '../shared/api.js';
 import { h, mark, stamp, toast, empty, clear, checkGlyph, lockGlyph, setWidthPct, icon,
@@ -89,7 +93,7 @@ let lastSelf: Self | null = null;
 
 const VIEW_LABEL: Record<string, string> = {
   dashboard: 'Dashboard', screening: 'Screening', resume: 'CV Station', linkedin: 'LinkedIN Lab', portfolios: 'Portfolio',
-  interview: 'Interview', todo: 'To-Do', offers: 'Offers',
+  interview: 'Interview', todo: 'To-Do', offers: 'Offers', answers: 'Answers', inbox: 'Inbox', privacy: 'Privacy',
 };
 
 /* Moves to a view the same way a rail click does. */
@@ -164,6 +168,9 @@ function renderShell(): void {
   }));
   nav.append(navItem('To-Do', 'todo', 'todo', { badge: openTasks() }));
   nav.append(navItem('Offers', 'offers', 'builder'));
+  nav.append(navItem('Answers', 'answers', 'answers', { module: 'library' }));
+  nav.append(navItem('Inbox', 'inbox', 'messages'));
+  nav.append(navItem('Privacy', 'privacy', 'privacy'));
   rail.append(nav, railFoot(me.user.displayName, 'Candidate'));
 
   /* The recording indicator lives in the topbar, visible on every view. */
@@ -219,6 +226,9 @@ async function renderView(): Promise<void> {
     else if (view === 'portfolios') await renderPortfolio(content);
     else if (view === 'interview') await renderInterview(content);
     else if (view === 'offers') await renderOffers(content);
+    else if (view === 'answers') await renderAnswers(content);
+    else if (view === 'inbox') await renderInbox(content);
+    else if (view === 'privacy') await renderPrivacy(content);
   } catch (e) {
     content.append(empty('Something failed to load. Try again.'));
     console.error(e);
@@ -1065,6 +1075,7 @@ async function renderInterview(content: HTMLElement): Promise<void> {
       });
       input.addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') send.click(); });
       left.append(h('div', { class: 'd-flex mt-4' }, input, send));
+      left.append(interviewTools({ setAnswer: t => { input.value = t; }, getAnswer: () => input.value, send: t => { input.value = t.replace(/\s+$/, ''); send.click(); } }));
       if (verified) {
         const stop = h('button', { class: 'btn mt-4' }, 'Withdraw consent and stop');
         stop.addEventListener('click', async () => {

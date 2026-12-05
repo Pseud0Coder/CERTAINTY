@@ -62,3 +62,7 @@ await check('J05', 'assessments', 'candidate', 'Submit answers: scored in code',
 await check('J06', 'assessments', 'recruiter', 'Recruiter sees the scored attempt', 'api', 'attempt listed', async () => { const d = status(await rec.get(`/api/assessments/${ASM.id}`), 200); ok(d.attempts.length === 1); });
 await check('J07', 'assessments', 'candidate', "Candidate cannot open another candidate's attempt", 'api', '404', async () => { eq((await owen.post(`/api/attempts/${ATT.id}/start`)).status, 404); });
 await check('J08', 'assessments', 'recruiter', 'Rescore an assessment', 'api', '200', async () => { status(await rec.post(`/api/assessments/${ASM.id}/rescore`), 200); });
+
+/* DEF-013: candidate projections carry no internal history. */
+await check('I12', 'scheduling', 'candidate', 'Candidate meeting view is a projection (no internal history, creator or calendar ids)', 'api', 'exact keys', async () => { const l = status(await nad.get('/api/candidate/meetings'), 200).meetings; ok(l.length > 0, 'no meetings'); eq(Object.keys(l[0]).sort().join(','), 'endsAt,id,kind,location,startsAt,status,timezone,title'); });
+await check('J09', 'assessments', 'candidate', 'Candidate attempt list carries the assessment title and length', 'api', 'title, durationMinutes, questionCount', async () => { const l = status(await nad.get('/api/candidate/attempts'), 200).attempts; ok(l.length > 0 && l[0].title && l[0].questionCount > 0, JSON.stringify(l[0])); });

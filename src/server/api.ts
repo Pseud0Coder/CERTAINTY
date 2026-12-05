@@ -1533,7 +1533,11 @@ route('POST', '/api/meetings/:id/calendar', STAFF, async r => {
 });
 route('GET', '/api/candidate/meetings', ['candidate'], r => {
   const candidateId = candidateIdFor(r);
-  r.send(200, { meetings: r.deps.store.meetings(r.ctx, { candidateId }) });
+  /* The candidate sees when and where, not the agency's internal history. */
+  r.send(200, { meetings: r.deps.store.meetings(r.ctx, { candidateId }).map(m => ({
+    id: m.id, kind: m.kind, startsAt: m.startsAt, endsAt: m.endsAt, timezone: m.timezone, location: m.location, status: m.status,
+    title: m.requisitionId ? (r.deps.store.requisition(r.ctx, m.requisitionId)?.title ?? 'Interview') : 'Interview',
+  })) });
 });
 
 /* ---------- assessments (ADR-0024) ---------- */
@@ -1559,7 +1563,10 @@ route('POST', '/api/assessments/:id/rescore', STAFF, r => {
 
 route('GET', '/api/candidate/attempts', ['candidate'], r => {
   const candidateId = candidateIdFor(r);
-  r.send(200, { attempts: r.deps.store.attempts(r.ctx, { candidateId }).map(candidateAttemptView) });
+  r.send(200, { attempts: r.deps.store.attempts(r.ctx, { candidateId }).map(a => {
+    const asm = r.deps.store.assessment(r.ctx, a.assessmentId);
+    return { ...candidateAttemptView(a), title: asm?.title ?? 'Assessment', durationMinutes: asm?.durationMinutes ?? null, questionCount: asm?.questions.length ?? 0 };
+  }) });
 });
 route('POST', '/api/attempts/:id/start', ['candidate'], r => {
   const attempt = r.deps.store.attempt(r.ctx, r.params.id!);
@@ -1739,7 +1746,15 @@ route('GET', '/api/answers/:id/media', ['candidate', 'recruiter', 'hr', 'admin']
 
 route('GET', '/api/candidate/answers', ['candidate'], r => {
   assertModule(r.deps.store, r.ctx.tenantId, 'library');
-  r.send(200, { answers: answersForCandidate(r.deps.store, r.ctx, candidateIdFor(r)) });
+  const store = r.deps.store;
+  /* `playable` says a recording can really be fetched (seeded answers carry a
+     reference but no file), so the page never shows a broken player. */
+  const answers = answersForCandidate(store, r.ctx, candidateIdFor(r)).map(a => {
+    const full = store.answer(r.ctx, a.id);
+    const media = full?.mediaId ? store.media(r.ctx, full.mediaId) : null;
+    return { ...a, playable: !!(media && r.deps.blobs?.stat(media.storageRef)) };
+  });
+  r.send(200, { answers });
 });
 
 route('POST', '/api/candidate/answers/:id/visibility', ['candidate'], r => {
