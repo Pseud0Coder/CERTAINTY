@@ -5,6 +5,7 @@ import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../spine/db.ts';
+import { FileBlobStore } from '../spine/blob.ts';
 import { Engine } from '../spine/flows/engine.ts';
 import { seedDemo } from '../spine/seed.ts';
 import { ensureOwner } from '../spine/bootstrap.ts';
@@ -25,6 +26,7 @@ process.on('unhandledRejection', err => { console.error('unhandled rejection', e
 const DATA = join(ROOT, 'data');
 const WEB_DIST = join(ROOT, 'web-dist');
 mkdirSync(DATA, { recursive: true });
+const blobs = new FileBlobStore(join(DATA, 'media'));
 
 /* Provider credentials come from the environment. A .env file at the repo
    root is loaded when present so a local run needs no shell setup; real
@@ -66,9 +68,10 @@ else if ((store.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: numb
   console.warn('no accounts exist: set CERTAINTY_OWNER_EMAIL and CERTAINTY_OWNER_PASSWORD to create the first one');
 }
 applyRetention(store);
+blobs.sweep(store.allMediaRefs());
 /* Retention is also a daily job, not only a boot step (ADR-0028). */
 setInterval(() => {
-  try { const n = applyRetention(store); if (n) console.log(`retention removed ${n} records`); }
+  try { const n = applyRetention(store); blobs.sweep(store.allMediaRefs()); if (n) console.log(`retention removed ${n} records`); }
   catch (err) { console.error('retention failed', err instanceof Error ? err.message : err); }
 }, 24 * 3600 * 1000).unref();
 
@@ -94,7 +97,8 @@ function securityHeaders(res: ServerResponse): void {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy',
-    "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self' wss://*.livekit.cloud https://*.livekit.cloud; img-src 'self' data:");
+    "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self' wss://*.livekit.cloud https://*.livekit.cloud; img-src 'self' data: blob:; media-src 'self' blob:");
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=()');
 }
 
 function serveFile(res: ServerResponse, path: string): boolean {
@@ -176,7 +180,7 @@ function authFor(req: IncomingMessage) {
   return token ? userForToken(store, token) : null;
 }
 
-const deps: ApiDeps = { store, engine, llm };
+const deps: ApiDeps = { store, engine, llm, blobs };
 
 const PORT = Number(process.env.PORT ?? 8331);
 server.listen(PORT, () => {

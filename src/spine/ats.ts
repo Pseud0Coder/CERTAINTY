@@ -295,6 +295,8 @@ export function testPayload(): Record<string, unknown> {
 export async function deliverToActiveIntegrations(store: Store, ctx: Ctx, fetchImpl: FetchLike, event: AtsEvent,
   payload: Record<string, unknown>, contract: ContractContext, actor?: string): Promise<AtsDelivery[]> {
   const out: AtsDelivery[] = [];
+  /* A tenant that switched the ATS module off sends nothing, even with integrations on file. */
+  if (!store.entitlements(ctx.tenantId).some(e => e.module === 'ats' && e.enabled)) return out;
   for (const integration of store.atsIntegrations(ctx).filter(i => i.active)) {
     try {
       out.push(await deliverAtsEvent(store, ctx, fetchImpl, {

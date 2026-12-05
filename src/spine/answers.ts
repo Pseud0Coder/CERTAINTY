@@ -29,6 +29,7 @@ export class AnswerError extends Error {
 }
 
 const MAX_TRANSCRIPT_CHARS = 2000;
+const MAX_ANSWER_SECONDS = 15 * 60;
 
 export const ANSWER_CONSENT_SCOPE = 'video answer recording, sharing and behavioural analysis';
 const ANSWER_RETENTION_POLICY = '6 months, or withdrawal of the answer';
@@ -87,6 +88,7 @@ export interface RecordAnswerResult {
 export function recordAnswer(store: Store, ctx: Ctx, candidateId: string, input: RecordAnswerInput, actor: string): RecordAnswerResult {
   const question = store.question(ctx, input.questionId);
   if (!question) throw new AnswerError('question_not_found');
+  if (!Number.isFinite(input.durationS) || input.durationS < 0 || input.durationS > MAX_ANSWER_SECONDS) throw new AnswerError('duration_invalid');
   const nowIso = new Date().toISOString();
 
   /* L4: a fresh consent per answer, or the pool session's own consent when
@@ -171,6 +173,7 @@ export interface AnswerView {
   question: string;
   transcript: string;
   mediaSha256: string | null;
+  hasMedia: boolean;
   durationS: number | null;
   visibility: AnswerVisibility;
   recordedAt: string;
@@ -184,7 +187,7 @@ export function answerView(store: Store, ctx: Ctx, a: Answer, question: Question
   return {
     id: a.id, questionId: a.questionId, question: question?.canonical ?? '(question removed)',
     transcript: a.transcript,
-    mediaSha256: media?.sha256 ?? null, durationS: media?.durationS ?? null,
+    mediaSha256: media?.sha256 ?? null, hasMedia: !!media, durationS: media?.durationS ?? null,
     visibility: a.visibility, recordedAt: a.recordedAt,
     monthsAgo: Math.floor(monthsAgo(a.recordedAt)),
     freshnessLabel: freshnessLabel(a.recordedAt),

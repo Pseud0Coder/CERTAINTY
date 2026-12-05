@@ -3,6 +3,7 @@
    ingested document never enters a model context window: only structured
    fields and the sanitized text ever leave this module, and injection
    attempts are logged, flagged, and never executed. */
+import { requirementLines } from './jd.ts';
 import { randomUUID } from 'node:crypto';
 import type { Store, Ctx } from './db.ts';
 import type { Artifact, ArtifactKind, QuarantineStatus } from './types.ts';
@@ -103,8 +104,11 @@ export function structure(kind: ArtifactKind, text: string): Record<string, unkn
     dates: [...new Set(text.match(DATE) ?? [])],
   };
   if (kind === 'jd') {
-    const must = text.split(/\r?\n/).filter(l => /must[- ]have|required|essential/i.test(l)).slice(0, 20);
-    fields.mustHave = must;
+    /* The requirement lines under the JD's own headings; lines that say
+       must-have, required or essential count wherever they sit. */
+    const lines = requirementLines(text).filter(l => l.priority === 'must').map(l => l.text);
+    const flagged = text.split(/\r?\n/).map(l => l.trim()).filter(l => /must[- ]have|required|essential/i.test(l));
+    fields.mustHave = [...new Set([...lines, ...flagged])].slice(0, 20);
   }
   return fields;
 }

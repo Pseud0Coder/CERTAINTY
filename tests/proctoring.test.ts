@@ -111,8 +111,16 @@ test('a candidate of another tenant has no session here', async () => {
     .get(ids.tenantId) as { id: string } | undefined;
   const otherId = row?.id;
   assert.ok(otherId, 'seed should carry a second-tenant candidate');
+  store.setEntitlement(store.tenantForCandidate(otherId)!, 'proctoring', true);
   assert.throws(() => ingestProctorEvent(store, event(otherId, { event: 'heartbeat' })),
     (e: unknown) => e instanceof ProctorError && e.code === 'consent_required');
+});
+
+test('a tenant without the proctoring module cannot ingest events', async () => {
+  const { store, ids } = await proctorConsented();
+  store.setEntitlement(ids.tenantId, 'proctoring', false);
+  assert.throws(() => ingestProctorEvent(store, event(ids.candidateId, { event: 'heartbeat' })),
+    (e: unknown) => e instanceof ProctorError && e.code === 'module_not_entitled');
 });
 
 /* ---------- closed vocabulary ---------- */

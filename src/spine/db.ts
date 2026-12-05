@@ -728,6 +728,13 @@ export class Store {
       .map(r => JSON.parse(r.data) as MediaObject)
       .filter(m => m.candidateId === candidateId);
   }
+  /* Every storage reference any tenant still holds: the blob sweep keeps
+     exactly these. */
+  allMediaRefs(): Set<string> {
+    const rows = this.db.prepare('SELECT data FROM media_objects').all() as Array<{ data: string }>;
+    return new Set(rows.map(r => (JSON.parse(r.data) as MediaObject).storageRef));
+  }
+
   deleteMedia(ctx: Ctx, id: string): void {
     this.db.prepare('DELETE FROM media_objects WHERE tenant_id = ? AND id = ?').run(ctx.tenantId, id);
     this.emit(ctx.tenantId, 'media.changed', { id, deleted: true });
