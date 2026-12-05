@@ -43,7 +43,7 @@ test('a job description with a requirements heading yields must-haves', () => {
 });
 test('a line that says must-have counts wherever it sits', () => {
   const fields = structure('jd', 'Must-have: Terraform\nSome prose here.') as { mustHave: string[] };
-  assert.deepEqual(fields.mustHave, ['Must-have: Terraform']);
+  assert.deepEqual(fields.mustHave, ['Terraform']);
 });
 
 /* DEF-004: switching a module off stops ATS delivery. */
@@ -81,4 +81,11 @@ test('blob store keeps bytes under the tenant, rejects foreign refs and sweeps o
   assert.equal(blobs.read(info.ref), null);
   assert.throws(() => blobs.put('not-a-tenant', Buffer.from('x'), 'webm'));
   assert.throws(() => blobs.put(tenant, Buffer.from('x'), 'exe'));
+});
+
+test('the seeded Ledgerline JD yields three clean, distinct requirements', () => {
+  const { store, ids, ctx } = setup();
+  const jd = store.artifacts(ctx, ids.candidateId, 'jd').at(-1)!;
+  const musts = (jd.fields as { mustHave: string[] }).mustHave;
+  assert.deepEqual(musts, ['Kubernetes production experience', 'REST API design at scale', 'SQL optimization for high-volume systems']);
 });

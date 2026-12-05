@@ -62,7 +62,7 @@ export async function renderMessages(content) {
             }
             refresh();
         });
-        body.append(h('tr', { 'data-message': m.id }, h('td', { class: 'num' }, fmtDateTime(m.createdAt)), h('td', {}, name(m.candidateId), caption(`${word(m.direction)} · ${m.channel} · ${m.locale}`)), h('td', {}, h('b', {}, m.subject || '(no subject)'), caption(m.body.slice(0, 140) + (m.body.length > 140 ? '…' : ''))), h('td', {}, pill(word(m.status), MSG_TONE[m.status] ?? 'plain'), m.escalationReason ? caption(m.escalationReason) : ''), h('td', {}, m.direction === 'inbound' && m.status !== 'escalated' ? esc : '')));
+        body.append(h('tr', { 'data-message': m.id }, h('td', { class: 'num' }, fmtDateTime(m.createdAt)), h('td', {}, name(m.candidateId), caption(`${m.direction === 'in' ? 'Received' : 'Sent'} · ${m.channel} · ${m.locale}`)), h('td', {}, h('b', {}, m.subject || '(no subject)'), caption(m.body.slice(0, 140) + (m.body.length > 140 ? '…' : ''))), h('td', {}, pill(word(m.status), MSG_TONE[m.status] ?? 'plain'), m.escalationReason ? caption(m.escalationReason) : ''), h('td', {}, m.direction === 'in' && m.status !== 'escalated' ? esc : '')));
     }
     table.append(body);
     content.append(h('div', { class: 'sheetwrap mt-6' }, h('div', { class: 'table-scroll' }, table)));

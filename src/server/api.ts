@@ -495,6 +495,20 @@ route('POST', '/api/flows/:flowId/start/:candidateId', ['recruiter', 'hr', 'admi
   r.send(200, { run });
 });
 
+/* The candidate's running session for a flow, with what has been said so far,
+   so leaving the page or reloading resumes it instead of locking the flow. */
+route('GET', '/api/candidate/flows/:flowId/active', ['candidate'], r => {
+  const candidateId = candidateIdFor(r);
+  const run = r.deps.store.flowRuns(r.ctx, candidateId)
+    .find(x => x.flowId === r.params.flowId && (x.status === 'running' || x.status === 'awaiting_human'));
+  if (!run) { r.send(200, { run: null }); return; }
+  const session = r.deps.store.sessions(r.ctx, candidateId).find(x => x.flowRunId === run.id) ?? null;
+  r.send(200, {
+    run, mode: session?.mode ?? null,
+    transcript: (session?.transcript ?? []).map(t => ({ who: t.who, text: t.text })),
+  });
+});
+
 route('POST', '/api/candidate/flows/:flowId/start', ['candidate'], async r => {
   const candidateId = candidateIdFor(r);
   /* The screener flow is gated by the practice module; studios gate by name. */
@@ -517,6 +531,12 @@ route('POST', '/api/candidate/flows/:flowId/start', ['candidate'], async r => {
     if (!practice && journey.interview === 'locked') throw new ApiError(409, 'interview_locked');
   }
 
+  /* LinkedIn sections are written one request at a time, so a run that is
+     still open is simply continued rather than refused. */
+  if (r.params.flowId === 'linkedin_studio') {
+    const open = r.deps.store.flowRuns(r.ctx, candidateId).find(x => x.flowId === 'linkedin_studio' && (x.status === 'running' || x.status === 'awaiting_human'));
+    if (open) { r.send(200, { run: open, resumed: true }); return; }
+  }
   const run = await r.deps.engine.startRun(r.ctx, {
     flowId: r.params.flowId!, candidateId, actorRole: 'candidate', actor: r.user.displayName,
     mode: r.body?.mode === 'practice' ? 'practice' : undefined,

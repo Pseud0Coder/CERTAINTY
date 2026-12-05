@@ -43,7 +43,7 @@ export async function renderInbox(content) {
         const tone = m.status === 'confirmed' ? 'ok' : m.status === 'cancelled' ? 'bad' : 'warn';
         const ics = button('Add to calendar', 'btn btn-sm');
         ics.addEventListener('click', () => downloadIcs(m));
-        meet.append(h('div', { class: 'srow', 'data-meeting': m.id }, h('div', {}, h('div', { class: 't-body' }, `${m.title} · ${word(m.kind)}`), h('div', { class: 'lb-cap' }, `${when} (${m.timezone})${m.location ? ` · ${m.location}` : ''}`)), h('div', { class: 'row gap-2' }, pill(word(m.status), tone), ...(m.status === 'cancelled' ? [] : [ics]))));
+        meet.append(h('div', { class: 'srow', 'data-meeting': m.id }, h('div', {}, h('div', { class: 't-body' }, m.title === word(m.kind) ? m.title : `${m.title} · ${word(m.kind)}`), h('div', { class: 'lb-cap' }, `${when} (${m.timezone})${m.location ? ` · ${m.location}` : ''}`)), h('div', { class: 'row gap-2' }, pill(word(m.status), tone), ...(m.status === 'cancelled' ? [] : [ics]))));
     }
     content.append(meet);
     const msg = h('section', { class: 'panel mt-6', 'aria-label': 'Messages' }, h('h2', { class: 't-section' }, 'Messages'));

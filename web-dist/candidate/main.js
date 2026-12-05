@@ -539,6 +539,16 @@ async function renderResume(content) {
         content.append(lockedNote(j.unlockNotes['resume'] ?? 'CV Station opens once your research report is ready.', 'dashboard', 'Go to dashboard'));
         return;
     }
+    /* A role session that is still running (the page was left or reloaded) resumes where it stopped. */
+    if (!run) {
+        const active = await api.get('/api/candidate/flows/resume_studio/active').catch(() => null);
+        const key = active?.run?.stepStates?.['_roleKey'];
+        if (active?.run && key) {
+            run = active.run;
+            activeRoleKey = key;
+            chat = active.transcript.map(t => ({ who: /interview|agent|resume/i.test(t.who) ? 'Interviewer' : 'You', text: t.text })).filter(t => t.text);
+        }
+    }
     if (run && activeRoleKey) {
         const role = j.roles.find(r => r.key === activeRoleKey);
         const panel = h('div', { class: 'panel mt-6' });
@@ -958,6 +968,14 @@ async function renderInterview(content) {
         return;
     }
     const verifiedLocked = j.interview === 'locked';
+    /* Resume a session that is still running (the page was left or reloaded). */
+    if (!run) {
+        const active = await api.get('/api/candidate/flows/interview_screener/active').catch(() => null);
+        if (active?.run && active.mode === 'practice') {
+            run = active.run;
+            chat = active.transcript.map(t => ({ who: /interview|agent|screener/i.test(t.who) ? 'Interviewer' : 'You', text: t.text })).filter(t => t.text);
+        }
+    }
     const pane = h('div', { class: 'splitpane mt-6' });
     const left = h('div', { class: 'pane' });
     /* The toggle shows the mode actually in effect. Choosing Verified opens

@@ -108,7 +108,11 @@ export function structure(kind: ArtifactKind, text: string): Record<string, unkn
        must-have, required or essential count wherever they sit. */
     const lines = requirementLines(text).filter(l => l.priority === 'must').map(l => l.text);
     const flagged = text.split(/\r?\n/).map(l => l.trim()).filter(l => /must[- ]have|required|essential/i.test(l));
-    fields.mustHave = [...new Set([...lines, ...flagged])].slice(0, 20);
+    /* A requirement reads as the requirement: no "Must-have:" lead-in, no
+       trailing full stop, and the same line found twice counts once. */
+    const clean = (l: string) => l.replace(/^[-*•▪●◦]\s+/, '').replace(/^(?:must[- ]haves?|required|essential)\s*[:\-–]\s*/i, '').replace(/[.\s]+$/, '').trim();
+    const seen = new Set<string>();
+    fields.mustHave = [...lines, ...flagged].map(clean).filter(l => l.length >= 3 && !seen.has(l.toLowerCase()) && !!seen.add(l.toLowerCase())).slice(0, 20);
   }
   return fields;
 }

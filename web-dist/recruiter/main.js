@@ -713,7 +713,11 @@ function showAddCandidate(done) {
             showCredentials(resp.credentials, done);
         }
         catch (e) {
-            toast(String(e.message) === 'email_exists' ? 'That email already has an account.' : String(e.message));
+            const msg = {
+                email_exists: 'That email already has an account.', invalid_email: 'Enter a valid email address.',
+                name_required: 'Enter the candidate’s full name.', role_required: 'Enter the role they are targeting.',
+            };
+            toast(msg[String(e.message)] ?? 'The candidate could not be created. Check the details and try again.');
         }
     });
     const cancel = h('button', { class: 'btn ml-2' }, 'Cancel');

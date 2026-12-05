@@ -560,6 +560,16 @@ async function renderResume(content: HTMLElement): Promise<void> {
     return;
   }
 
+  /* A role session that is still running (the page was left or reloaded) resumes where it stopped. */
+  if (!run) {
+    const active = await api.get('/api/candidate/flows/resume_studio/active').catch(() => null) as { run: (Run & { stepStates?: Record<string, string> }) | null; transcript: Array<{ who: string; text: string }> } | null;
+    const key = active?.run?.stepStates?.['_roleKey'];
+    if (active?.run && key) {
+      run = active.run; activeRoleKey = key;
+      chat = active.transcript.map(t => ({ who: /interview|agent|resume/i.test(t.who) ? 'Interviewer' : 'You', text: t.text })).filter(t => t.text);
+    }
+  }
+
   if (run && activeRoleKey) {
     const role = j.roles.find(r => r.key === activeRoleKey);
     const panel = h('div', { class: 'panel mt-6' });
@@ -968,6 +978,15 @@ async function renderInterview(content: HTMLElement): Promise<void> {
     return;
   }
   const verifiedLocked = j.interview === 'locked';
+
+  /* Resume a session that is still running (the page was left or reloaded). */
+  if (!run) {
+    const active = await api.get('/api/candidate/flows/interview_screener/active').catch(() => null) as { run: Run | null; mode: string | null; transcript: Array<{ who: string; text: string }> } | null;
+    if (active?.run && active.mode === 'practice') {
+      run = active.run;
+      chat = active.transcript.map(t => ({ who: /interview|agent|screener/i.test(t.who) ? 'Interviewer' : 'You', text: t.text })).filter(t => t.text);
+    }
+  }
 
   const pane = h('div', { class: 'splitpane mt-6' });
   const left = h('div', { class: 'pane' });
