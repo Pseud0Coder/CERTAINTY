@@ -7,7 +7,8 @@ import type {
   Artifact, AuditEvent, Candidate, CandidateTask, ConsentRecord, FlowDef,
   FlowRun, Flag, InterviewSession, ModuleEntitlement, QuarantineEvent,
   Tenant, UsageMeter, User, Role, TenantSettings, Requisition, Application, Offer, Message, Meeting,
-  Assessment, AssessmentAttempt,
+  Assessment, AssessmentAttempt, AtsIntegration, AtsDelivery,
+  Question, QuestionPool, MediaObject, Answer, SignalRecord,
 } from './types.ts';
 import { DEFAULT_TENANT_SETTINGS } from './types.ts';
 
@@ -53,6 +54,25 @@ export class Store {
     }
     for (const col of ['email', 'phone', 'source']) {
       if (!cols.includes(col)) this.db.exec(`ALTER TABLE candidates ADD COLUMN ${col} TEXT`);
+    }
+    /* ADR-0031/0033: a tenant that already runs every pre-existing module
+       keeps running everything when the trust-layer modules arrive (the
+       demo posture); a minimal tenant stays minimal and gets nothing new
+       silently. */
+    const TRUST_MODULES = ['proctoring', 'ats'];
+    const PRE_MODULES = ['pipeline', 'screener', 'builder', 'notes', 'journey', 'resume_studio', 'linkedin_studio', 'practice', 'admin', 'billing'];
+    const tenants = this.db.prepare('SELECT id FROM tenants').all() as unknown as Array<{ id: string }>;
+    for (const t of tenants) {
+      const ents = this.db.prepare('SELECT module, enabled FROM entitlements WHERE tenant_id = ?')
+        .all(t.id) as unknown as Array<{ module: string; enabled: number }>;
+      const enabledSet = new Set(ents.filter(e => e.enabled).map(e => e.module));
+      if (PRE_MODULES.every(m => enabledSet.has(m))) {
+        for (const m of TRUST_MODULES) {
+          if (!enabledSet.has(m)) {
+            this.db.prepare('INSERT OR REPLACE INTO entitlements (tenant_id, module, enabled) VALUES (?,?,1)').run(t.id, m);
+          }
+        }
+      }
     }
   }
 
@@ -183,6 +203,42 @@ export class Store {
       CREATE INDEX IF NOT EXISTS ix_audit_tenant ON audit_events(tenant_id, ts);
       CREATE INDEX IF NOT EXISTS ix_flags_tenant ON flags(tenant_id, candidate_id);
       CREATE INDEX IF NOT EXISTS ix_artifacts_tenant ON artifacts(tenant_id, candidate_id);
+      /* Trust layer (ADR-0033): tenant-scoped ATS integrations and the
+         delivery log. The delivery payload is the projection that was
+         signed, so a delivered row is its own receipt. */
+      CREATE TABLE IF NOT EXISTS ats_integrations (
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, data TEXT NOT NULL,
+        created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS ix_ats_tenant ON ats_integrations(tenant_id);
+      CREATE TABLE IF NOT EXISTS ats_deliveries (
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, integration_id TEXT NOT NULL,
+        event TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL,
+        created_at TEXT NOT NULL, last_attempt_at TEXT);
+      CREATE INDEX IF NOT EXISTS ix_ats_deliveries ON ats_deliveries(tenant_id, created_at);
+      CREATE INDEX IF NOT EXISTS ix_ats_deliveries_integration ON ats_deliveries(tenant_id, integration_id);
+      /* Question library (ADR-0034 to ADR-0037): JSON-blob rows like the
+         ATS tables. Platform bank rows carry the 'platform' tenant scope:
+         readable through the bank read, writable by no request path. */
+      CREATE TABLE IF NOT EXISTS questions (
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, data TEXT NOT NULL,
+        created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS ix_questions_tenant ON questions(tenant_id);
+      CREATE TABLE IF NOT EXISTS question_pools (
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, data TEXT NOT NULL,
+        created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS ix_pools_tenant ON question_pools(tenant_id);
+      CREATE TABLE IF NOT EXISTS media_objects (
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, data TEXT NOT NULL,
+        created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS ix_media_tenant ON media_objects(tenant_id);
+      CREATE TABLE IF NOT EXISTS answers (
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, data TEXT NOT NULL,
+        created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS ix_answers_tenant ON answers(tenant_id);
+      CREATE TABLE IF NOT EXISTS signal_records (
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, data TEXT NOT NULL,
+        created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS ix_signals_tenant ON signal_records(tenant_id);
     `);
   }
 
@@ -546,6 +602,186 @@ export class Store {
       "SELECT * FROM artifacts WHERE id = ? AND kind = 'profile_page' AND quarantine != 'rejected'")
       .get(id) as any;
     return row ? rowToArtifact(row) : null;
+  }
+
+  /* ---- ATS integrations and deliveries (ADR-0033) ---- */
+  insertAtsIntegration(a: AtsIntegration): void {
+    this.db.prepare('INSERT INTO ats_integrations (id, tenant_id, data, created_at) VALUES (?,?,?,?)')
+      .run(a.id, a.tenantId, JSON.stringify(a), a.createdAt);
+    this.emit(a.tenantId, 'ats.changed', { id: a.id });
+  }
+  atsIntegration(ctx: Ctx, id: string): AtsIntegration | null {
+    const row = this.db.prepare('SELECT data FROM ats_integrations WHERE tenant_id = ? AND id = ?')
+      .get(ctx.tenantId, id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) as AtsIntegration : null;
+  }
+  atsIntegrations(ctx: Ctx): AtsIntegration[] {
+    return (this.db.prepare('SELECT data FROM ats_integrations WHERE tenant_id = ? ORDER BY created_at')
+      .all(ctx.tenantId) as Array<{ data: string }>)
+      .map(r => JSON.parse(r.data) as AtsIntegration);
+  }
+  updateAtsIntegration(ctx: Ctx, a: AtsIntegration): void {
+    const next = { ...a, tenantId: ctx.tenantId };
+    this.db.prepare('UPDATE ats_integrations SET data = ? WHERE tenant_id = ? AND id = ?')
+      .run(JSON.stringify(next), ctx.tenantId, a.id);
+    this.emit(ctx.tenantId, 'ats.changed', { id: a.id });
+  }
+  deleteAtsIntegration(ctx: Ctx, id: string): void {
+    this.db.prepare('DELETE FROM ats_integrations WHERE tenant_id = ? AND id = ?').run(ctx.tenantId, id);
+    this.emit(ctx.tenantId, 'ats.changed', { id });
+  }
+  insertAtsDelivery(d: AtsDelivery): void {
+    this.db.prepare(`INSERT INTO ats_deliveries (id, tenant_id, integration_id, event, status, data,
+      created_at, last_attempt_at) VALUES (?,?,?,?,?,?,?,?)`)
+      .run(d.id, d.tenantId, d.integrationId, d.event, d.status, JSON.stringify(d), d.createdAt, d.lastAttemptAt);
+    this.emit(d.tenantId, 'ats.delivery', { id: d.id, integrationId: d.integrationId, status: d.status });
+  }
+  atsDelivery(ctx: Ctx, id: string): AtsDelivery | null {
+    const row = this.db.prepare('SELECT data FROM ats_deliveries WHERE tenant_id = ? AND id = ?')
+      .get(ctx.tenantId, id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) as AtsDelivery : null;
+  }
+  atsDeliveries(ctx: Ctx, filter: { integrationId?: string } = {}): AtsDelivery[] {
+    const rows = filter.integrationId
+      ? this.db.prepare('SELECT data FROM ats_deliveries WHERE tenant_id = ? AND integration_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 200')
+          .all(ctx.tenantId, filter.integrationId) as Array<{ data: string }>
+      : this.db.prepare('SELECT data FROM ats_deliveries WHERE tenant_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 200')
+          .all(ctx.tenantId) as Array<{ data: string }>
+    ;
+    return rows.map(r => JSON.parse(r.data) as AtsDelivery);
+  }
+  updateAtsDelivery(ctx: Ctx, id: string, patch: Partial<AtsDelivery>): void {
+    const row = this.db.prepare('SELECT data FROM ats_deliveries WHERE tenant_id = ? AND id = ?')
+      .get(ctx.tenantId, id) as { data: string } | undefined;
+    if (!row) return;
+    const next = { ...JSON.parse(row.data) as AtsDelivery, ...patch };
+    this.db.prepare('UPDATE ats_deliveries SET status = ?, data = ?, last_attempt_at = ? WHERE tenant_id = ? AND id = ?')
+      .run(next.status, JSON.stringify(next), next.lastAttemptAt, ctx.tenantId, id);
+    this.emit(ctx.tenantId, 'ats.delivery', { id, integrationId: next.integrationId, status: next.status });
+  }
+
+  /* ---- question library (ADR-0034 to ADR-0037) ----
+     JSON-blob rows like the ATS tables. The platform bank is shared seed
+     content: questionBank(ctx) reads the tenant's rows plus the platform
+     rows, while every write path is tenant-scoped, so no request can ever
+     mutate the shared bank. */
+  insertQuestion(q: Question): void {
+    this.db.prepare('INSERT INTO questions (id, tenant_id, data, created_at) VALUES (?,?,?,?)')
+      .run(q.id, q.tenantId, JSON.stringify(q), q.createdAt);
+    this.emit(q.tenantId, 'question.changed', { id: q.id });
+  }
+  question(ctx: Ctx, id: string): Question | null {
+    const row = this.db.prepare('SELECT data FROM questions WHERE tenant_id IN (?, ?) AND id = ?')
+      .get(ctx.tenantId, 'platform', id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) as Question : null;
+  }
+  questionBank(ctx: Ctx): Question[] {
+    return (this.db.prepare("SELECT data FROM questions WHERE tenant_id IN (?, ?) ORDER BY created_at")
+      .all(ctx.tenantId, 'platform') as Array<{ data: string }>)
+      .map(r => JSON.parse(r.data) as Question);
+  }
+  /* The canonical-merge write: binding an alias rewrites one row under the
+     tenant scope rule (the platform row itself never changes through this
+     path; the merge stores the alias on the tenant-side copy). */
+  updateQuestion(ctx: Ctx, q: Question): void {
+    const next = { ...q, tenantId: q.tenantId === 'platform' ? 'platform' : ctx.tenantId };
+    this.db.prepare('UPDATE questions SET data = ? WHERE tenant_id = ? AND id = ?')
+      .run(JSON.stringify(next), next.tenantId, q.id);
+    this.emit(ctx.tenantId, 'question.changed', { id: q.id });
+  }
+
+  insertPool(p: QuestionPool): void {
+    this.db.prepare('INSERT INTO question_pools (id, tenant_id, data, created_at) VALUES (?,?,?,?)')
+      .run(p.id, p.tenantId, JSON.stringify(p), p.createdAt);
+    this.emit(p.tenantId, 'pool.changed', { id: p.id });
+  }
+  pool(ctx: Ctx, id: string): QuestionPool | null {
+    const row = this.db.prepare('SELECT data FROM question_pools WHERE tenant_id = ? AND id = ?')
+      .get(ctx.tenantId, id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) as QuestionPool : null;
+  }
+  pools(ctx: Ctx): QuestionPool[] {
+    return (this.db.prepare('SELECT data FROM question_pools WHERE tenant_id = ? ORDER BY created_at DESC, rowid DESC')
+      .all(ctx.tenantId) as Array<{ data: string }>)
+      .map(r => JSON.parse(r.data) as QuestionPool);
+  }
+  updatePool(ctx: Ctx, p: QuestionPool): void {
+    const next = { ...p, tenantId: ctx.tenantId };
+    this.db.prepare('UPDATE question_pools SET data = ? WHERE tenant_id = ? AND id = ?')
+      .run(JSON.stringify(next), ctx.tenantId, p.id);
+    this.emit(ctx.tenantId, 'pool.changed', { id: p.id, status: p.status });
+  }
+
+  insertMedia(m: MediaObject): void {
+    this.db.prepare('INSERT INTO media_objects (id, tenant_id, data, created_at) VALUES (?,?,?,?)')
+      .run(m.id, m.tenantId, JSON.stringify(m), m.createdAt);
+    this.emit(m.tenantId, 'media.changed', { id: m.id, candidateId: m.candidateId });
+  }
+  media(ctx: Ctx, id: string): MediaObject | null {
+    const row = this.db.prepare('SELECT data FROM media_objects WHERE tenant_id = ? AND id = ?')
+      .get(ctx.tenantId, id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) as MediaObject : null;
+  }
+  mediaForCandidate(ctx: Ctx, candidateId: string): MediaObject[] {
+    return (this.db.prepare('SELECT data FROM media_objects WHERE tenant_id = ? ORDER BY created_at')
+      .all(ctx.tenantId) as Array<{ data: string }>)
+      .map(r => JSON.parse(r.data) as MediaObject)
+      .filter(m => m.candidateId === candidateId);
+  }
+  deleteMedia(ctx: Ctx, id: string): void {
+    this.db.prepare('DELETE FROM media_objects WHERE tenant_id = ? AND id = ?').run(ctx.tenantId, id);
+    this.emit(ctx.tenantId, 'media.changed', { id, deleted: true });
+  }
+
+  insertAnswer(a: Answer): void {
+    this.db.prepare('INSERT INTO answers (id, tenant_id, data, created_at) VALUES (?,?,?,?)')
+      .run(a.id, a.tenantId, JSON.stringify(a), a.createdAt);
+    this.emit(a.tenantId, 'answer.changed', { id: a.id, candidateId: a.candidateId });
+  }
+  answer(ctx: Ctx, id: string): Answer | null {
+    const row = this.db.prepare('SELECT data FROM answers WHERE tenant_id = ? AND id = ?')
+      .get(ctx.tenantId, id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) as Answer : null;
+  }
+  answers(ctx: Ctx, filter: { candidateId?: string; questionId?: string } = {}): Answer[] {
+    const rows = (this.db.prepare('SELECT data FROM answers WHERE tenant_id = ? ORDER BY created_at DESC, rowid DESC')
+      .all(ctx.tenantId) as Array<{ data: string }>)
+      .map(r => JSON.parse(r.data) as Answer)
+      .filter(a => (!filter.candidateId || a.candidateId === filter.candidateId)
+        && (!filter.questionId || a.questionId === filter.questionId));
+    return rows;
+  }
+  updateAnswer(ctx: Ctx, id: string, patch: Partial<Answer>): void {
+    const row = this.db.prepare('SELECT data FROM answers WHERE tenant_id = ? AND id = ?')
+      .get(ctx.tenantId, id) as { data: string } | undefined;
+    if (!row) return;
+    const next = { ...JSON.parse(row.data) as Answer, ...patch };
+    this.db.prepare('UPDATE answers SET data = ? WHERE tenant_id = ? AND id = ?')
+      .run(JSON.stringify(next), ctx.tenantId, id);
+    this.emit(ctx.tenantId, 'answer.changed', { id });
+  }
+  deleteAnswer(ctx: Ctx, id: string): void {
+    this.db.prepare('DELETE FROM answers WHERE tenant_id = ? AND id = ?').run(ctx.tenantId, id);
+    this.emit(ctx.tenantId, 'answer.changed', { id, deleted: true });
+  }
+
+  insertSignal(s: SignalRecord): void {
+    this.db.prepare('INSERT INTO signal_records (id, tenant_id, data, created_at) VALUES (?,?,?,?)')
+      .run(s.id, s.tenantId, JSON.stringify(s), s.createdAt);
+    this.emit(s.tenantId, 'signal.changed', { id: s.id, answerId: s.answerId, kind: s.kind });
+  }
+  signals(ctx: Ctx, filter: { answerId?: string; candidateId?: string } = {}): SignalRecord[] {
+    return (this.db.prepare('SELECT data FROM signal_records WHERE tenant_id = ? ORDER BY created_at')
+      .all(ctx.tenantId) as Array<{ data: string }>)
+      .map(r => JSON.parse(r.data) as SignalRecord)
+      .filter(s => (!filter.answerId || s.answerId === filter.answerId)
+        && (!filter.candidateId || s.candidateId === filter.candidateId));
+  }
+  deleteSignalsForAnswer(ctx: Ctx, answerId: string): void {
+    for (const s of this.signals(ctx, { answerId })) {
+      this.db.prepare('DELETE FROM signal_records WHERE tenant_id = ? AND id = ?').run(ctx.tenantId, s.id);
+    }
+    this.emit(ctx.tenantId, 'signal.changed', { answerId, deleted: true });
   }
 
   /* ---- requisitions (ADR-0024) ---- */

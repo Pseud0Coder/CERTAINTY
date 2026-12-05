@@ -13,6 +13,12 @@ export const MODULES = [
   'pipeline', 'screener', 'builder', 'notes',
   'journey', 'resume_studio', 'linkedin_studio', 'practice',
   'admin', 'billing',
+  /* Trust layer (ADR-0031/0032/0033): proctoring ingestion and ATS
+     outbound webhooks. */
+  'proctoring', 'ats',
+  /* Question library (ADR-0034 to ADR-0037): bank, pools, answers,
+     signals, matching and reels. */
+  'library',
 ] as const;
 export type Module = (typeof MODULES)[number];
 
@@ -25,6 +31,8 @@ const MONTHLY_PRICE: Record<string, number> = {
   pipeline: 149, screener: 199, builder: 249, notes: 99,
   journey: 0, resume_studio: 129, linkedin_studio: 99, practice: 129,
   admin: 0, billing: 0,
+  proctoring: 99, ats: 79,
+  library: 149,
 };
 
 const METER_RATES: Record<string, number> = {

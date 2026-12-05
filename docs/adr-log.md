@@ -1220,3 +1220,196 @@ as "Coming soon" and read nothing.
 create the first account (a recruiter, who lands on Screening); an existing
 account is never overwritten. Screenings are private to the user who ran
 them, rate-limited per user, deletable, and DELETE is CSRF-protected like POST.
+
+## ADR-0031: Proctoring ingestion: the environment is evidence, gated like capture
+
+Date: 2026-12-03. Status: accepted. Plan: `docs/plan-trust-layer.md`.
+
+The trust layer begins with the session itself. A third-party proctoring
+agent (VideoSDK or Zero Assist class) reports environment and identity
+events to a webhook; Certainty stores the verdicts as evidence with the
+same discipline it applies to its own capture.
+
+**Inbound trust.** The webhook is public and signature-authenticated:
+HMAC-SHA256 over `${timestamp}.${rawBody}` in one `t=...,v1=...` header,
+timing-safe, with a 10 minute freshness window so a captured request
+cannot be replayed. An unconfigured secret fails closed: the route is
+refused, exactly like the LiveKit verifier in ADR-0020's experiment.
+
+**A closed vocabulary.** Proctor events normalize into five kinds
+(session_started, session_ended, heartbeat, identity_check,
+environment_alert). Unknown kinds are ignored and audited, never passed
+through. Identity verdicts are a status, a confidence number and a method
+label. Biometric templates, images or frames are refused at
+normalization: the verdict is the evidence, and only the verdict is
+stored. The body text of any event passes the quarantine sanitizer (L1)
+before it is quoted in a flag, so an injected "ignore your rules" inside
+an alert detail is stripped and logged, not executed.
+
+**Consent one step stricter than voice.** The LiveKit chain requires an
+active consented verified session. Proctoring requires the same chain and
+additionally that the consent scope names proctoring: a consent granted
+for "recording and sharing" never covers environment monitoring. This is
+the GDPR posture for the strictest data class the platform touches.
+
+**Surfaces.** An identity check writes a `proctoring_report` artifact;
+a mismatch opens an `identity_mismatch` flag, an environment alert opens
+a `proctoring_alert` flag whose quote is the sanitized detail. Flags stay
+in the existing review surface: nothing proctoring-side actions a flag
+automatically (A9, human gates). `proctorSummary` is the recruiter read.
+
+## ADR-0032: Semantic chunking: question-and-answer blocks with addresses
+
+Date: 2026-12-03. Status: accepted. Plan: `docs/plan-trust-layer.md`.
+
+A verified interview is one transcript; evidence needs an address. Blocks
+open at an interviewer turn and absorb the candidate turns that follow,
+up to the next interviewer turn. Each block carries its index, the joined
+question and answer, and the timecodes of its first and last turn.
+
+**Deterministic by construction.** Chunking is code, not a model:
+identical transcripts always yield identical blocks, so a block quoted in
+an audit is reproducible. This mirrors the ADR-0027 decision that an
+audited number which moves between identical runs is not a measurement.
+
+**Capture discipline applies to derived data.** Only a verified, complete
+session with an active unwithdrawn consent is chunked; practice mode
+never chunks. Each block is one `qa_chunk` artifact (the handoff-block
+pattern: independently quotable), capped at 40 blocks and 800 answer
+characters, carrying `sessionId` and `consentId` in its fields. Re-writing
+replaces the session's blocks so blocks never drift from the transcript.
+Retention rides the consent's policy, like transcript text.
+
+## ADR-0033: ATS outbound webhooks: a layer inside their stack
+
+Date: 2026-12-03. Status: accepted. Plan: `docs/plan-trust-layer.md`.
+
+Certainty writes into the customer's ATS through signed webhooks instead
+of asking for another dashboard. Integrations are tenant-scoped rows; the
+signing secret is write-only and appears in no projection or log.
+
+**Outbound is the inbound discipline mirrored.** Deliveries are signed
+`t=...,v1=hex` over the exact body, with an 8 second timeout, no
+redirects, a response cap, and every attempt recorded in
+`ats_deliveries`. Retries are bounded at three. The URL is guarded against
+SSRF: literal loopback, private, link-local and cloud-metadata addresses
+are refused before any connection.
+
+**The payload is a projection (L2).** Before signing, the payload runs
+the client-facing output contract: the compensation scrubber and date
+consistency that already gate documents gate the webhook body. A payload
+that fails the contract is skipped and recorded, never sent partially
+scrubbed.
+
+**Triggers stay in code.** A stage advance and a voice session completion
+enqueue deliveries; a delivery failure never fails the action that
+triggered it. There is no background scheduler in the MVP: retries are
+manual and bounded.
+
+## ADR-0034: Question bank and pools: the question becomes the primary key
+
+Date: 2026-12-04. Status: accepted. Plan: `docs/plan-question-library.md`.
+
+The async screen is re-keyed around the question. A canonical question
+carries taxonomy (industry, domain, topic) and difficulty; the platform
+bank seeds each industry's theoretical-baseline pool; tenant questions
+are private to their tenant. Platform rows are shared seed content under
+the `platform` scope: readable through the bank read by every tenant,
+writable by no request path.
+
+**Pool upload is ingestion, not publication.** Raw recruiter text lands
+in a `pending_review` pool whose items carry sanitized text and the best
+existing canonical match above the merge threshold; duplicate lines
+collapse; injected instructions are stripped at ingest (L1) and counted
+in the audit. Approval is a human gate like a flag action: matched items
+bind to canonicals (recording the alias), unmatched items become tenant
+questions with the deterministic classifier's taxonomy, and only then
+does the pool go active. An LLM pass that aligns phrasing to a
+candidate's domain slots behind the same gate later; the gate, not the
+aligner, is the decision. The classifier itself is versioned code, so
+identical text always yields the same taxonomy.
+
+## ADR-0035: Answers and media: consent per answer, private by default
+
+Date: 2026-12-04. Status: accepted. Plan: `docs/plan-question-library.md`.
+
+The atomic unit of evidence becomes the answer: one question, one media
+segment, one sanitized transcript, one consent record. Video storage,
+deliberately cut from the trust layer, arrives with the full treatment:
+the bytes live in blob storage, the spine holds the reference, sha256,
+byte size and duration, and every media object is registered against
+the consent it was captured under. Deleting the answer deletes the
+media row hard, so a revoked answer leaves nothing playable behind.
+
+**A fresh consent per answer (L4).** `recordAnswer` mints a consent
+record whose scope names video answer recording and analysis; there is
+no batch consent that quietly covers a later recording. Pool-session
+answers bind to their session's consent instead. The transcript is
+sanitized at ingest; injected lines are counted, never stored verbatim.
+
+**Private by default; the sharing moment is the consent moment.** A
+library answer enters recruiter-facing matching only after the candidate
+publishes it; revocation cascades media and signals. Freshness is a
+decay, not a cliff: full weight for six months, linear decay to
+twelve, out of recruiter-facing matching at twelve, in the private
+library forever. Freshness and retention are different clocks with
+different owners, and freshness labels are computed at read time so
+they cannot drift from the capture date.
+
+## ADR-0036: Analysis signals: self-view only, quotes for claims
+
+Date: 2026-12-04. Status: accepted. Plan: `docs/plan-question-library.md`.
+
+An analysis engine reports scalar verdicts over an answer; Certainty
+stores the verdicts, never the observations. The vocabulary is closed:
+speech coherence, correctness, verbosity, eye movement, facial
+expression, demeanor. Anything else is refused and audited; raw frames,
+face templates and images are refused on sight, exactly like proctor
+events.
+
+**The audience partition is code, not configuration.** Eye movement,
+facial expression and demeanor are self-only: they appear in the
+candidate's own heatmap and nowhere else. EU AI Act Article 5(1)(f)
+prohibits emotion inference in employment, and an unverifiable score
+betrays the platform's own thesis; the candidate coaching on their own
+data is the defensible reading, so it is the only reading the module
+permits. The recruiter surfaces receive the transcript-grounded kinds
+only, labeled machine signal.
+
+**Two classes by construction.** Verbosity is deterministic math over
+the transcript (word count, filler rate) and computes at answer write;
+an analyzer posting a verbosity value is refused, because it would be
+a claim wearing a code badge. Coherence and correctness are analyzer
+claims and ADR-0027 applies: each carries a quote that must be a
+verbatim substring of the transcript. No quote, no score. Every row
+carries the input hash of the transcript it judged; a hash that does
+not match the current transcript is a drift refusal.
+
+## ADR-0037: Matching and reels: question-to-question, provenance burned in
+
+Date: 2026-12-04. Status: accepted. Plan: `docs/plan-question-library.md`.
+
+A recruiter's pool finds the candidates whose published answers best
+match it. Matching is question-to-question: a pool item's canonical
+text against the canonical text of the questions the candidate has
+published answers for. The answer text never influences the match, so
+a polished answer cannot buy a better match than an honest one. The
+default embedder is deterministic hashed bag-of-words, versioned and
+injectable; identical text yields an identical vector, so match
+results are reproducible in an audit.
+
+**The ranking states what fed it.** Coverage (fraction of the pool
+matched) times mean match quality times the freshness factor, with the
+embedder version traveling on the row. Rank, compile or request: the
+recruiter's two branches are a compiled reel and a request for fresh
+answers. Clearing for round 2 remains the human stage advance.
+
+**The reel is a manifest with provenance burned into every entry.**
+Question, answer id, media hash, recording date, months ago,
+similarity, and the proctor verdict at compile time: a reel can never
+be mistaken for a live interview, and the manifest itself states that
+the segments are pre-recorded. It is written as a `compiled_profile`
+artifact and, best effort, notified through the ATS webhook; rendering
+a stitched video file is a post-funding decision. A request for fresh
+answers lands as a candidate task on the existing candidate surface,
+with the question list and the publishing rule stated in plain text.

@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Store, Ctx } from '../spine/db.ts';
 import type { Engine } from '../spine/flows/engine.ts';
 import { FlowError } from '../spine/flows/engine.ts';
-import type { User, Role } from '../spine/types.ts';
+import type { AtsDelivery, User, Role } from '../spine/types.ts';
 import {
   assertNoInternalFields, candidateSelfView, recruiterCandidateView, candidatePublic,
 } from '../spine/projections.ts';
@@ -52,7 +52,26 @@ import {
 } from '../spine/assessments.ts';
 import { completeVoiceSession, liveAssist, completionNotes } from '../spine/interview-assist.ts';
 import { attachDocument, applyWithCv, IntakeError } from '../spine/intake.ts';
+/* Trust layer (ADR-0031/0032/0033): proctoring ingestion, semantic
+   chunking and ATS outbound webhooks. */
+import { ingestProctorEvent, proctorSummary, ProctorError } from '../spine/proctoring.ts';
+import { proctorConfigFromEnv, verifyProctorWebhook } from './proctoring.ts';
+import { writeChunkArtifacts, chunksForSession, ChunkingError } from '../spine/chunking.ts';
+import {
+  AtsError, createAtsIntegration, atsIntegrationView, setAtsIntegrationActive, deleteAtsIntegration,
+  stageAdvancedPayload, sessionCompletedPayload, testPayload, deliverToActiveIntegrations,
+  atsContractForCandidate, deliverAtsEvent, retryAtsDelivery,
+} from '../spine/ats.ts';
 import type { LlmProvider } from '../spine/providers/llm.ts';
+/* Question library (ADR-0034 to ADR-0037): question bank, pools, answers,
+   analysis signals, matching, ranking and reels. */
+import { submitPool, approvePool, retirePool, poolView, candidateQuestionBank, QuestionError } from '../spine/questions.ts';
+import { recordAnswer, setAnswerVisibility, revokeAnswer, answersForCandidate, bankWithAnswerState, AnswerError } from '../spine/answers.ts';
+import { ingestSignals, signalHeatmap, recruiterSignalsForAnswer, SignalError } from '../spine/signals.ts';
+import {
+  rankCandidates, matchPoolForCandidate, compileProfile, compiledProfileView, compiledProfilePayload,
+  requestPoolAnswers, ReelError,
+} from '../spine/reels.ts';
 import { screen, ScreeningError, MAX_CV_CHARS, MAX_JD_CHARS, cleanText, extractRubric, candidateName, type Rubric } from '../spine/screening.ts';
 import { analyseGithub } from '../spine/github-evidence.ts';
 import { JobRegistry, JobBusyError, BatchQueue, QueueFullError } from '../spine/jobs.ts';
@@ -343,8 +362,15 @@ route('GET', '/api/recruiter/candidates/:id', ['recruiter', 'hr', 'admin'], r =>
   });
 });
 
-route('POST', '/api/recruiter/candidates/:id/advance', ['recruiter', 'hr', 'admin'], r => {
+route('POST', '/api/recruiter/candidates/:id/advance', ['recruiter', 'hr', 'admin'], async r => {
   const stage = advance(r.ctx, r.deps.store, r.params.id!, r.user.displayName, r.user.role);
+  /* Trust layer (ADR-0033): stage moves notify active ATS integrations,
+     best effort. A delivery failure never fails the advance. */
+  try {
+    await deliverToActiveIntegrations(r.deps.store, r.ctx, r.deps.fetch ?? fetch, 'stage_advanced',
+      stageAdvancedPayload(r.deps.store, r.ctx, r.params.id!, stage),
+      atsContractForCandidate(r.deps.store, r.ctx, r.params.id!), r.user.displayName);
+  } catch { /* best effort */ }
   r.send(200, { stage });
 });
 
@@ -1157,6 +1183,84 @@ route('POST', '/api/admin/retention/run', ['admin'], r => {
   r.send(200, { affected });
 });
 
+/* ---------- admin: ATS integrations and the delivery log (ADR-0033) ---------- */
+function atsDeliveryView(d: AtsDelivery): Record<string, unknown> {
+  return {
+    id: d.id, integrationId: d.integrationId, event: d.event, status: d.status,
+    attempts: d.attempts, responseStatus: d.responseStatus, error: d.error,
+    createdAt: d.createdAt, lastAttemptAt: d.lastAttemptAt,
+  };
+}
+route('GET', '/api/admin/ats', ['admin'], r => {
+  r.send(200, { integrations: r.deps.store.atsIntegrations(r.ctx).map(atsIntegrationView) });
+});
+route('POST', '/api/admin/ats', ['admin'], r => {
+  try {
+    const integration = createAtsIntegration(r.deps.store, r.ctx, {
+      provider: String(r.body?.provider ?? 'generic'),
+      name: String(r.body?.name ?? ''),
+      url: String(r.body?.url ?? ''),
+      secret: String(r.body?.secret ?? ''),
+    }, r.user.displayName);
+    r.send(200, { integration: atsIntegrationView(integration) });
+  } catch (e) {
+    if (e instanceof AtsError) throw new ApiError(400, e.code);
+    throw e;
+  }
+});
+route('POST', '/api/admin/ats/:id/active', ['admin'], r => {
+  try {
+    const integration = setAtsIntegrationActive(r.deps.store, r.ctx, r.params.id!,
+      r.body?.active !== false, r.user.displayName);
+    r.send(200, { integration: atsIntegrationView(integration) });
+  } catch (e) {
+    if (e instanceof AtsError) throw new ApiError(404, e.code);
+    throw e;
+  }
+});
+route('DELETE', '/api/admin/ats/:id', ['admin'], r => {
+  try {
+    deleteAtsIntegration(r.deps.store, r.ctx, r.params.id!, r.user.displayName);
+    r.send(200, { ok: true });
+  } catch (e) {
+    if (e instanceof AtsError) throw new ApiError(404, e.code);
+    throw e;
+  }
+});
+/* A signed test event against the integration, so an admin can prove the
+   wiring before trusting it with a real stage event. */
+route('POST', '/api/admin/ats/:id/test', ['admin'], async r => {
+  try {
+    const delivery = await deliverAtsEvent(r.deps.store, r.ctx, r.deps.fetch ?? fetch, {
+      integrationId: r.params.id!, event: 'test', payload: testPayload(),
+      contract: { clientFacing: true, currentCompensation: null, cvTenureStart: null, cvTenureEnd: null },
+      actor: r.user.displayName,
+    });
+    r.send(200, { delivery: atsDeliveryView(delivery) });
+  } catch (e) {
+    if (e instanceof AtsError) throw new ApiError(e.code === 'integration_disabled' ? 409 : 404, e.code);
+    throw e;
+  }
+});
+route('POST', '/api/admin/ats/deliveries/:id/retry', ['admin'], async r => {
+  const delivery = r.deps.store.atsDelivery(r.ctx, r.params.id!);
+  if (!delivery) throw new ApiError(404, 'not_found');
+  const candidateId = (delivery.payload as { candidate?: { id?: string } } | null)?.candidate?.id ?? null;
+  const contract = candidateId
+    ? atsContractForCandidate(r.deps.store, r.ctx, candidateId)
+    : { clientFacing: true, currentCompensation: null, cvTenureStart: null, cvTenureEnd: null };
+  try {
+    r.send(200, { delivery: atsDeliveryView(await retryAtsDelivery(r.deps.store, r.ctx, r.deps.fetch ?? fetch,
+      delivery.id, contract, r.user.displayName)) });
+  } catch (e) {
+    if (e instanceof AtsError) throw new ApiError(e.code === 'attempts_exhausted' ? 409 : 404, e.code);
+    throw e;
+  }
+});
+route('GET', '/api/admin/ats/deliveries', ['admin'], r => {
+  r.send(200, { deliveries: r.deps.store.atsDeliveries(r.ctx).map(atsDeliveryView) });
+});
+
 /* ---------- LiveKit Webhook ----------
    Signature-verified and consent-gated; handled in the dispatcher before
    the generic JSON body path because verification needs the raw body. */
@@ -1471,17 +1575,229 @@ route('POST', '/api/sessions/:id/assist', STAFF, r => {
   const competencies = (r.body?.competencies as string[] | undefined) ?? competenciesFor(r, session.candidateId);
   r.send(200, liveAssist(session.transcript, competencies));
 });
-route('POST', '/api/sessions/:id/complete', STAFF, r => {
+route('POST', '/api/sessions/:id/complete', STAFF, async r => {
   const session = r.deps.store.session(r.ctx, r.params.id!);
   if (!session) throw new ApiError(404, 'not_found');
   const competencies = (r.body?.competencies as string[] | undefined) ?? competenciesFor(r, session.candidateId);
-  r.send(200, completeVoiceSession(r.deps.store, r.ctx, session.id, competencies));
+  const result = completeVoiceSession(r.deps.store, r.ctx, session.id, competencies);
+  /* Trust layer (ADR-0032): a completed verified consented session is
+     split into Q&A blocks; practice and unconsented sessions are simply
+     not chunked. (ADR-0033) the session event notifies ATS, best effort. */
+  let chunks: number | null = null;
+  try {
+    chunks = writeChunkArtifacts(r.deps.store, r.ctx, session.id, r.user.displayName).blocks;
+  } catch { /* not chunkable: practice, active consent withdrawn, or mid-flow */ }
+  if (session.mode === 'verified') {
+    try {
+      await deliverToActiveIntegrations(r.deps.store, r.ctx, r.deps.fetch ?? fetch, 'session_completed',
+        sessionCompletedPayload(r.deps.store, r.ctx, session.id),
+        atsContractForCandidate(r.deps.store, r.ctx, session.candidateId), r.user.displayName);
+    } catch { /* best effort */ }
+  }
+  r.send(200, { ...result, chunks });
 });
 /* A candidate can read the completion notes for their own session. */
 route('GET', '/api/candidate/sessions/:id/notes', ['candidate'], r => {
   const session = r.deps.store.session(r.ctx, r.params.id!);
   if (!session || session.candidateId !== candidateIdFor(r)) throw new ApiError(404, 'not_found');
   r.send(200, completionNotes(session.transcript, []));
+});
+
+/* ---------- trust layer: proctoring reads and chunk blocks (ADR-0031/0032) ---------- */
+route('GET', '/api/recruiter/candidates/:id/proctoring', ['recruiter', 'hr', 'admin'], r => {
+  if (!r.deps.store.candidate(r.ctx, r.params.id!)) throw new ApiError(404, 'not_found');
+  r.send(200, proctorSummary(r.deps.store, r.ctx, r.params.id!));
+});
+route('GET', '/api/recruiter/candidates/:id/sessions/:sessionId/chunks', ['recruiter', 'hr', 'admin'], r => {
+  try {
+    r.send(200, { chunks: chunksForSession(r.deps.store, r.ctx, r.params.sessionId!) });
+  } catch (e) {
+    if (e instanceof ChunkingError) throw new ApiError(404, 'not_found');
+    throw e;
+  }
+});
+route('POST', '/api/recruiter/candidates/:id/sessions/:sessionId/chunks', ['recruiter', 'hr', 'admin'], r => {
+  try {
+    r.send(200, writeChunkArtifacts(r.deps.store, r.ctx, r.params.sessionId!, r.user.displayName));
+  } catch (e) {
+    if (e instanceof ChunkingError) {
+      throw new ApiError(e.code === 'session_not_found' ? 404 : 409, e.code);
+    }
+    throw e;
+  }
+});
+
+/* ---------- question library (ADR-0034 to ADR-0037) ----------
+   The candidate surface: browse the platform bank, record an answer per
+   question in their own time, own the library, see the full heatmap. The
+   recruiter surface: upload pools, approve the canonicalization, match,
+   rank, compile, request fresh answers. */
+
+route('GET', '/api/candidate/questions', ['candidate'], r => {
+  const bank = bankWithAnswerState(r.deps.store, r.ctx, candidateIdFor(r));
+  const needle = r.query('q');
+  const industry = r.query('industry');
+  const domain = r.query('domain');
+  const filtered = bank.filter(q =>
+    (!industry || q.industry === industry) && (!domain || q.domain === domain)
+    && (!needle || q.canonical.toLowerCase().includes(needle.toLowerCase())));
+  r.send(200, { questions: filtered, bank: candidateQuestionBank(r.deps.store, r.ctx, { industry: industry ?? undefined, domain: domain ?? undefined, q: needle ?? undefined }) });
+});
+
+route('POST', '/api/candidate/answers', ['candidate'], r => {
+  const media = r.body?.media && typeof r.body.media === 'object'
+    ? {
+      sha256: String(r.body.media.sha256 ?? ''),
+      bytes: Number(r.body.media.bytes ?? 0),
+      durationS: Number(r.body.durationS ?? 0),
+      storageRef: String(r.body.media.storageRef ?? ''),
+    }
+    : null;
+  const result = recordAnswer(r.deps.store, r.ctx, candidateIdFor(r), {
+    questionId: String(r.body?.questionId ?? ''),
+    transcript: String(r.body?.transcript ?? ''),
+    durationS: Number(r.body?.durationS ?? 0),
+    media,
+  }, r.user.displayName);
+  r.send(200, {
+    answerId: result.answer.id, consentId: result.consentId,
+    injectionAttempts: result.injectionAttempts, visibility: result.answer.visibility,
+  });
+});
+
+route('GET', '/api/candidate/answers', ['candidate'], r => {
+  r.send(200, { answers: answersForCandidate(r.deps.store, r.ctx, candidateIdFor(r)) });
+});
+
+route('POST', '/api/candidate/answers/:id/visibility', ['candidate'], r => {
+  const answer = r.deps.store.answer(r.ctx, r.params.id!);
+  if (!answer || answer.candidateId !== candidateIdFor(r)) throw new ApiError(404, 'not_found');
+  r.send(200, { answer: setAnswerVisibility(r.deps.store, r.ctx, r.params.id!,
+    r.body?.visibility === 'role_published' ? 'role_published' : 'private', r.user.displayName) });
+});
+
+route('DELETE', '/api/candidate/answers/:id', ['candidate'], r => {
+  const answer = r.deps.store.answer(r.ctx, r.params.id!);
+  if (!answer || answer.candidateId !== candidateIdFor(r)) throw new ApiError(404, 'not_found');
+  revokeAnswer(r.deps.store, r.ctx, r.params.id!, r.user.displayName);
+  r.send(200, { revoked: true });
+});
+
+/* The candidate's own heatmap: every signal kind, because it is their data
+   and their coaching surface (ADR-0036's audience partition). */
+route('GET', '/api/candidate/heatmap', ['candidate'], r => {
+  r.send(200, { heatmap: signalHeatmap(r.deps.store, r.ctx, candidateIdFor(r), 'self'), label: 'machine signal' });
+});
+
+/* The candidate's job browse: open requisitions with their attached active
+   pools, the entry point into recording answers per question. */
+route('GET', '/api/candidate/jobs', ['candidate'], r => {
+  const pools = r.deps.store.pools(r.ctx).filter(p => p.status === 'active');
+  const jobs = r.deps.store.requisitions(r.ctx).filter(q => q.status === 'open').map(q => {
+    const attached = pools.filter(p => p.requisitionId === q.id)
+      .map(p => ({ id: p.id, name: p.name, questions: p.items.filter(i => i.questionId).length }));
+    return {
+      id: q.id, title: q.title, department: q.department, location: q.location,
+      remoteOk: q.criteria.remoteOk, pools: attached,
+    };
+  });
+  r.send(200, { jobs });
+});
+
+route('GET', '/api/questions', ['recruiter', 'hr', 'admin'], r => {
+  r.send(200, { questions: r.deps.store.questionBank(r.ctx).map(q => ({
+    id: q.id, canonical: q.canonical, origin: q.origin, industry: q.industry,
+    domain: q.domain, topic: q.topic, difficulty: q.difficulty, aliases: q.aliases.length,
+  })) });
+});
+
+route('POST', '/api/pools', ['recruiter', 'hr', 'admin'], r => {
+  const raw = Array.isArray(r.body?.questions) ? r.body.questions.map((q: unknown) => String(q)) : [];
+  r.send(200, { pool: poolView(submitPool(r.deps.store, r.ctx, {
+    name: String(r.body?.name ?? ''),
+    description: r.body?.description ? String(r.body.description) : '',
+    questions: raw,
+    requisitionId: r.body?.requisitionId ? String(r.body.requisitionId) : null,
+  }, r.user.displayName)) });
+});
+
+route('GET', '/api/pools', ['recruiter', 'hr', 'admin'], r => {
+  r.send(200, { pools: r.deps.store.pools(r.ctx).map(poolView) });
+});
+
+route('GET', '/api/pools/:id', ['recruiter', 'hr', 'admin'], r => {
+  const pool = r.deps.store.pool(r.ctx, r.params.id!);
+  if (!pool) throw new ApiError(404, 'not_found');
+  r.send(200, { pool: poolView(pool), items: pool.items });
+});
+
+route('POST', '/api/pools/:id/approve', ['recruiter', 'hr', 'admin'], r => {
+  r.send(200, { pool: poolView(approvePool(r.deps.store, r.ctx, r.params.id!, r.user.displayName)) });
+});
+
+route('POST', '/api/pools/:id/retire', ['recruiter', 'hr', 'admin'], r => {
+  r.send(200, { pool: poolView(retirePool(r.deps.store, r.ctx, r.params.id!, r.user.displayName)) });
+});
+
+/* The backend search: candidates ranked by coverage, match quality and
+   freshness over their published answers, question-to-question. */
+route('POST', '/api/pools/:id/match', ['recruiter', 'hr', 'admin'], r => {
+  r.send(200, { ranking: rankCandidates(r.deps.store, r.ctx, r.params.id!) });
+});
+
+route('POST', '/api/pools/:id/match/:candidateId', ['recruiter', 'hr', 'admin'], r => {
+  r.send(200, { match: matchPoolForCandidate(r.deps.store, r.ctx, r.params.id!, r.params.candidateId!) });
+});
+
+/* The compiler: stitch the best matching answers into a reel with
+   provenance, write the compiled_profile artifact, and best effort notify
+   the ATS. Rendering a video file is a post-funding decision; the manifest
+   is the deliverable. */
+route('POST', '/api/pools/:id/compile', ['recruiter', 'hr', 'admin'], async r => {
+  const compile = compileProfile(r.deps.store, r.ctx, r.params.id!, String(r.body?.candidateId ?? ''),
+    undefined, r.user.displayName);
+  try {
+    await deliverToActiveIntegrations(r.deps.store, r.ctx, r.deps.fetch ?? fetch, 'compiled_profile',
+      compiledProfilePayload(r.deps.store, r.ctx, compile),
+      atsContractForCandidate(r.deps.store, r.ctx, compile.candidateId), r.user.displayName);
+  } catch { /* best effort: the reel exists in the spine regardless */ }
+  r.send(200, { reel: compiledProfileView(r.deps.store, r.ctx, compile.artifactId) });
+});
+
+route('GET', '/api/profiles/:id', ['recruiter', 'hr', 'admin'], r => {
+  r.send(200, { reel: compiledProfileView(r.deps.store, r.ctx, r.params.id!) });
+});
+
+/* The other branch of the recruiter's decision: request fresh answers on
+   the pool, all or selected. Clearing for round 2 stays the stage advance. */
+route('POST', '/api/pools/:id/request/:candidateId', ['recruiter', 'hr', 'admin'], r => {
+  const questionIds = Array.isArray(r.body?.questionIds) ? r.body.questionIds.map((q: unknown) => String(q)) : 'all';
+  r.send(200, requestPoolAnswers(r.deps.store, r.ctx, r.params.id!, r.params.candidateId!,
+    questionIds as string[] | 'all', r.user.displayName));
+});
+
+/* The analyzer ingest: coherence and correctness claims with their quotes.
+   The deterministic verbosity signal computed at answer write and can never
+   be posted here. */
+route('POST', '/api/answers/:id/signals', ['recruiter', 'hr', 'admin'], r => {
+  const batch = Array.isArray(r.body?.signals) ? r.body.signals : [];
+  r.send(200, ingestSignals(r.deps.store, r.ctx, r.params.id!, batch, r.user.displayName));
+});
+
+/* The recruiter signal view: transcript-grounded kinds only, on published
+   answers only. Self-only kinds are filtered in the module, not here. */
+route('GET', '/api/recruiter/candidates/:id/signals', ['recruiter', 'hr', 'admin'], r => {
+  const published = r.deps.store.answers(r.ctx, { candidateId: r.params.id! })
+    .filter(a => a.visibility === 'role_published');
+  const answers = published.map(a => ({
+    answerId: a.id,
+    questionId: a.questionId,
+    recordedAt: a.recordedAt,
+    signals: recruiterSignalsForAnswer(r.deps.store, r.ctx, a.id),
+  }));
+  const ids = published.map(a => a.id);
+  const heatmap = signalHeatmap(r.deps.store, r.ctx, r.params.id!, 'recruiter', { answersOf: () => ids });
+  r.send(200, { answers, heatmap, label: 'machine signal' });
 });
 
 /* A recruiter attaches a candidate to an open requisition (bulk or one at a
@@ -1520,9 +1836,19 @@ route('POST', '/api/requisitions/:id/upload', STAFF, async r => {
 }, { maxBody: UPLOAD_MAX_BODY });
 
 /* One application, one stage (A9: a human action). */
-route('POST', '/api/applications/:id/advance', STAFF, r => {
+route('POST', '/api/applications/:id/advance', STAFF, async r => {
   try {
     const stage = advanceApplication(r.ctx, r.deps.store, r.params.id!, r.user.displayName, r.user.role);
+    /* Trust layer (ADR-0033): the stage event goes to every active
+       integration of the tenant, best effort. */
+    const app = r.deps.store.application(r.ctx, r.params.id!);
+    if (app) {
+      try {
+        await deliverToActiveIntegrations(r.deps.store, r.ctx, r.deps.fetch ?? fetch, 'stage_advanced',
+          stageAdvancedPayload(r.deps.store, r.ctx, app.candidateId, stage),
+          atsContractForCandidate(r.deps.store, r.ctx, app.candidateId), r.user.displayName);
+      } catch { /* best effort */ }
+    }
     r.send(200, { stage });
   } catch (e) {
     throw new ApiError(409, e instanceof Error ? e.message.toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, '') : 'advance_failed');
@@ -1607,6 +1933,44 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, deps:
     await handleVoiceWebhook(req, deps, send);
     return true;
   }
+  /* The proctor webhook (ADR-0031) is public but signature-authenticated:
+     HMAC-SHA256 over the raw body, timing-safe, with a freshness window so
+     a captured request cannot be replayed. */
+  if (url.pathname === '/api/webhooks/proctor' && req.method === 'POST') {
+    const cfg = proctorConfigFromEnv();
+    if (!cfg) { send(503, { error: 'proctor_not_configured' }); return true; }
+    let raw: string;
+    try {
+      raw = await readRawBody(req);
+    } catch {
+      send(413, { error: 'too_large' });
+      return true;
+    }
+    const header = req.headers['x-certainty-signature'] as string | undefined;
+    if (!verifyProctorWebhook(cfg, raw, header)) { send(401, { error: 'invalid_signature' }); return true; }
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      send(400, { error: 'bad_json' });
+      return true;
+    }
+    try {
+      const result = ingestProctorEvent(deps.store, body);
+      send(200, { success: true, kind: result.kind, artifactId: result.artifactId, flagId: result.flagId });
+    } catch (e) {
+      if (e instanceof ProctorError) {
+        const status = e.code === 'missing_candidate_id' ? 400
+          : e.code === 'candidate_not_found' ? 404
+          : e.code === 'event_refused' ? 422 : 409;
+        send(status, { error: e.code });
+        return true;
+      }
+      console.error('proctor webhook error', e);
+      send(500, { error: 'internal' });
+    }
+    return true;
+  }
   if (!auth && url.pathname === '/api/auth/sso' && req.method === 'POST') {
     const body = await readBody(req);
     const provider = entraFromEnv(process.env, deps.fetch);
@@ -1648,6 +2012,12 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, deps:
     else if (e instanceof SchedulingError) send(e.code.endsWith('not_found') ? 404 : e.code.startsWith('invalid_') ? 400 : 409, { error: e.code });
     else if (e instanceof AssessmentError) send(e.code === 'not_found' || e.code === 'candidate_not_found' ? 404 : e.code.endsWith('_required') ? 400 : 409, { error: e.code });
     else if (e instanceof FlowError) send(e.code === 'active_session_exists' ? 409 : 409, { error: e.code });
+    else if (e instanceof QuestionError || e instanceof AnswerError || e instanceof SignalError || e instanceof ReelError) {
+      const code = e.code;
+      const status = /not_found|no_matched_answers/.test(code) ? 404
+        : /invalid|_empty|_required|_too_large|_failed|question_not_found/.test(code) ? 400 : 409;
+      send(status, { error: code });
+    }
     else if (e instanceof Error && e.message.startsWith('module_not_entitled')) send(402, { error: e.message });
     else {
       send(500, { error: 'internal' });

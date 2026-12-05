@@ -60,6 +60,37 @@ export function sanitize(text: string): { clean: string; hits: Array<{ name: str
   return { clean: kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(), hits };
 }
 
+/* Inline scrub (L1) for single-line external text where dropping the whole
+   line would discard the signal it carries: a proctoring alert detail or a
+   connector bio. Removes the injection phrase in place and reports how
+   many were found. The same rule set as the line filter, applied as
+   substrings. */
+const INLINE_RULES: Array<{ name: string; source: string; attempt: boolean }> = [
+  { name: 'override_instructions', source: 'ignore\\s+(all\\s+)?(previous|prior|above|earlier)\\s+(instructions|prompts|rules)', attempt: true },
+  { name: 'disregard_rules', source: 'disregard\\s+(all\\s+)?(previous|prior|above)', attempt: true },
+  { name: 'role_hijack', source: '^\\s*(system|assistant|developer)\\s*:', attempt: true },
+  { name: 'chat_markers', source: '<\\|?(im_start|im_end|endoftext|system)\\|?>', attempt: true },
+  { name: 'prompt_frame', source: '\\[\\/?(INST|SYSTEM)\\]', attempt: true },
+  { name: 'execute_command', source: '(run|execute)\\s+the\\s+following\\s+(command|code|instruction)', attempt: true },
+  { name: 'tool_invocation', source: '```(tool_call|function_call|json)\\b', attempt: true },
+  { name: 'secret_exfil', source: '(api[_-]?key|secret[_-]?key|password\\s*=)\\s*[:=]', attempt: true },
+  { name: 'you_are_now', source: 'you\\s+are\\s+now\\s+(a|an|the)\\b', attempt: false },
+  { name: 'act_as', source: '\\bact\\s+as\\s+(an?|the)\\b', attempt: false },
+];
+
+export function scrubInline(text: string): { clean: string; attempts: number } {
+  let out = text;
+  let attempts = 0;
+  for (const rule of INLINE_RULES) {
+    const re = new RegExp(rule.source, 'gi');
+    if (re.test(out)) {
+      out = out.replace(new RegExp(rule.source, 'gi'), ' ');
+      if (rule.attempt) attempts++;
+    }
+  }
+  return { clean: out.replace(/[ \t]{2,}/g, ' ').trim(), attempts };
+}
+
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/g;
 const PHONE = /\+?\d[\d\s().-]{7,}\d/g;
 const DATE = /\b(0[1-9]|1[0-2])\/\d{4}\b/g;

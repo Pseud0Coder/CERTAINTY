@@ -26,7 +26,10 @@ export const DEFAULT_TENANT_SETTINGS: TenantSettings = { hiringModel: 'agency', 
 export type SessionMode = 'practice' | 'verified';
 export type SessionStatus = 'active' | 'complete' | 'stopped';
 
-export type FlagType = 'claim_missing_from_cv' | 'jd_gap' | 'source_conflict' | 'metric_confirmed';
+export type FlagType = 'claim_missing_from_cv' | 'jd_gap' | 'source_conflict' | 'metric_confirmed'
+  /* Trust layer (ADR-0031): environment alerts and identity verdicts from a
+     proctoring agent are evidence for human review, never auto-actions. */
+  | 'proctoring_alert' | 'identity_mismatch';
 export type FlagStatus = 'open' | 'actioned' | 'resolved';
 
 export type ArtifactKind =
@@ -34,7 +37,11 @@ export type ArtifactKind =
   | 'submission_doc' | 'client_email' | 'recruiter_notes' | 'handoff_block' | 'debrief'
   | 'research_report' | 'cv' | 'profile_page' | 'profile_picture'
   /* Saved LinkedIn Studio output, and connected portfolio accounts (ADR-0022). */
-  | 'linkedin_sections' | 'connector_link' | 'connector_snapshot';
+  | 'linkedin_sections' | 'connector_link' | 'connector_snapshot'
+  /* Trust layer (ADR-0031/0032): proctoring verdicts and Q&A blocks. */
+  | 'proctoring_report' | 'qa_chunk'
+  /* Question library (ADR-0037): the stitched answer reel manifest. */
+  | 'compiled_profile';
 
 export type FindingKind = 'good' | 'improve' | 'needs_work';
 
@@ -586,4 +593,225 @@ export interface AssessmentAttempt {
   score: AssessmentScore | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Proctoring (ADR-0031)                                                   */
+
+/* The closed vocabulary a proctoring agent may report. Anything else is
+   ignored and audited, never stored as if it were evidence. */
+export type ProctorEventKind =
+  | 'session_started' | 'session_ended' | 'heartbeat' | 'identity_check' | 'environment_alert';
+
+export type ProctorIdentityStatus = 'verified' | 'mismatch' | 'unverified';
+export type ProctorSeverity = 'low' | 'medium' | 'high';
+
+/* ---------------------------------------------------------------------- */
+/* Semantic chunking (ADR-0032)                                            */
+
+/* One question-and-answer block: evidence with an address. `from` and `to`
+   are the timecodes of the block's first and last turn, so a flag quoting
+   the block points at a reproducible span of the transcript. */
+export interface QaChunk {
+  sessionId: string;
+  consentId: string | null;
+  index: number;
+  question: string;
+  answer: string;
+  from: string;
+  to: string;
+}
+
+/* ---------------------------------------------------------------------- */
+/* ATS outbound webhooks (ADR-0033)                                       */
+
+export type AtsProvider = 'generic' | 'greenhouse' | 'lever';
+export type AtsDeliveryStatus = 'pending' | 'delivered' | 'failed' | 'skipped';
+export type AtsEvent = 'stage_advanced' | 'session_completed' | 'compiled_profile' | 'test';
+
+/* The signing secret is write-only: it exists in the row and in the
+   signature of a delivery, never in a projection or a log. */
+export interface AtsIntegration {
+  id: string;
+  tenantId: string;
+  provider: AtsProvider;
+  name: string;
+  url: string;
+  secret: string;
+  active: boolean;
+  createdBy: string;
+  createdAt: string;
+}
+
+/* Append-only in intent: status and attempts are the only mutable fields,
+   and every mutation is audited. The payload is the projection that was
+   signed, so a delivered row is its own receipt. */
+export interface AtsDelivery {
+  id: string;
+  tenantId: string;
+  integrationId: string;
+  event: AtsEvent;
+  payload: Record<string, unknown>;
+  status: AtsDeliveryStatus;
+  attempts: number;
+  responseStatus: number | null;
+  error: string | null;
+  lastAttemptAt: string | null;
+  createdAt: string;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Question library (ADR-0034 to ADR-0037)                                  */
+
+/* Platform rows are shared seed content: readable by every tenant through
+   the bank read, writable by no request path (L9's tenant rule with a
+   named exception for shared content, like the global prompt registry). */
+export const PLATFORM_SCOPE = 'platform';
+
+export type QuestionOrigin = 'platform' | 'tenant';
+export type Difficulty = 'baseline' | 'intermediate' | 'advanced';
+
+export interface Question {
+  id: string;
+  tenantId: string;            // PLATFORM_SCOPE for the shared bank
+  origin: QuestionOrigin;
+  canonical: string;           // the canonical question text
+  industry: string;
+  domain: string;
+  topic: string;
+  difficulty: Difficulty;
+  aliases: string[];           // near-duplicates merged into this canonical
+  createdBy: string;
+  createdAt: string;
+}
+
+export type PoolStatus = 'pending_review' | 'active' | 'retired';
+
+/* One uploaded item: the sanitized raw text, the canonical it matches
+   (above the merge threshold) or null, and the similarity of the match. */
+export interface PoolItem {
+  raw: string;
+  questionId: string | null;
+  similarity: number | null;
+}
+
+export interface QuestionPool {
+  id: string;
+  tenantId: string;
+  name: string;
+  description: string;
+  status: PoolStatus;
+  items: PoolItem[];
+  /* Enterprise tailoring: a pool may bind to one requisition. */
+  requisitionId: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export type MediaKind = 'answer_video';
+
+/* The bytes live in blob storage; the spine holds the reference, the hash
+   and the consent it was captured under. Deleting the answer deletes the
+   row, so the referenced blob becomes unreachable garbage. */
+export interface MediaObject {
+  id: string;
+  tenantId: string;
+  candidateId: string;
+  kind: MediaKind;
+  sha256: string;
+  bytes: number;
+  durationS: number;
+  storageRef: string;
+  consentId: string;
+  createdAt: string;
+}
+
+export type AnswerShape = 'single' | 'pool';
+/* Private by default (ADR-0035): an answer enters recruiter-facing
+   matching only when the candidate publishes it. */
+export type AnswerVisibility = 'private' | 'role_published';
+
+export interface Answer {
+  id: string;
+  tenantId: string;
+  candidateId: string;
+  questionId: string;
+  shape: AnswerShape;
+  mediaId: string | null;
+  transcript: string;           // sanitized answer text (L1)
+  sessionId: string | null;     // pool shape: the source session
+  consentId: string;
+  mode: SessionMode;            // library answers are verified capture
+  visibility: AnswerVisibility;
+  injectionAttempts: number;
+  recordedAt: string;           // capture date (freshness clock)
+  createdAt: string;
+}
+
+/* Closed vocabulary (ADR-0036). The self-only kinds never reach a
+   recruiter surface: the partition is in code, not configuration. */
+export type SignalKind =
+  | 'speech_coherence' | 'speech_correctness' | 'speech_verbosity'
+  | 'eye_movement' | 'facial_expression' | 'demeanor';
+
+export const SIGNAL_KINDS: readonly SignalKind[] = [
+  'speech_coherence', 'speech_correctness', 'speech_verbosity',
+  'eye_movement', 'facial_expression', 'demeanor',
+];
+export const SELF_ONLY_SIGNALS: ReadonlySet<string> = new Set(['eye_movement', 'facial_expression', 'demeanor']);
+
+export interface SignalRecord {
+  id: string;
+  tenantId: string;
+  candidateId: string;
+  answerId: string;
+  kind: SignalKind;
+  value: number;               // 0 to 1, analyzer's claim
+  confidence: number;          // 0 to 1
+  method: string;              // labeled adapter / model route
+  modelVersion: string;
+  inputHash: string;           // sha256 of the transcript at ingest
+  quote: string | null;        // speech kinds: verbatim transcript span
+  createdBy: string;
+  createdAt: string;
+}
+
+/* A candidate heat cell: the claim, its confidence and how many answers
+   it aggregates. Labeled machine signal wherever it renders. */
+export interface SignalCell {
+  kind: SignalKind;
+  value: number;
+  confidence: number;
+  answers: number;
+  method: string | null;
+  selfOnly: boolean;
+}
+
+/* The ranking row: the score states what fed it (ADR-0037). */
+export interface CandidateMatch {
+  candidateId: string;
+  candidateName: string;
+  coverage: number;            // fraction of the pool with a matched answer
+  meanSimilarity: number;      // mean match quality across matched items
+  freshness: number;           // mean freshness factor, 1 to 0
+  score: number;
+  matched: Array<{ itemId: number; questionId: string; answerId: string; similarity: number }>;
+  embedder: string;
+}
+
+/* One reel entry with its provenance burned in: a reel can never be
+   mistaken for a live interview (ADR-0037). */
+export interface ReelEntry {
+  order: number;
+  questionId: string;
+  question: string;
+  answerId: string;
+  transcript: string;
+  mediaSha256: string | null;
+  durationS: number | null;
+  recordedAt: string;
+  monthsAgo: number;
+  similarity: number;
+  proctorIdentity: string | null;
+  proctorOpenAlerts: { low: number; medium: number; high: number } | null;
 }
