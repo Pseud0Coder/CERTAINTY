@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Integrations · Certainty north star</title>
+<link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../../src/web/app.css"><link rel="stylesheet" href="north-star.css"></head><body>
+<div class="app"><aside class="rail"><div class="rail-head"><div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" fill="none" aria-hidden="true"><path d="M12.5 17.2 L16 20.6 L23.07 7.57 A11 11 0 1 0 23.07 24.43" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="brand-word">Certainty</span></div><div class="t-caption sub">Admin</div></div><nav class="nav" aria-label="Admin"><button class="nav-item" aria-current="false">Audit</button><button class="nav-item" aria-current="false">Modules</button><button class="nav-item" aria-current="false">Usage</button><button class="nav-item" aria-current="false">Flows</button><button class="nav-item" aria-current="page">Integrations</button><button class="nav-item" aria-current="false">Users</button></nav>
+<div class="rail-foot"><span class="avatar avatar-sm">AM</span><div class="rail-who"><div class="rail-name">A. Mensah</div><div class="t-caption">Admin</div></div></div></aside>
+<main><header class="topbar"><nav class="crumbs"><span class="crumb" >GenNext Recruitments</span><span class="crumb-sep">/</span><span class="crumb" aria-current="page">Integrations</span></nav></header><div class="content">
+<p class="ns-note"><b>Mockup.</b> Admin view. New item <b>Integrations</b>. Backed by <code>GET/POST /api/admin/ats</code>, <code>/test</code>, <code>/active</code> and <code>GET /api/admin/ats/deliveries</code>. Certainty writes into the customer’s ATS; this is where that is set up and watched.</p>
+<div class="viewhead"><div class="viewhead-text"><h1 class="t-view">Integrations</h1><p class="t-secondary">Send stage moves, completed sessions and compiled profiles into your applicant tracking system, signed so the receiver can check they are ours.</p></div><div class="viewhead-acts"><button class="btn btn-primary"><svg class="ns-ico " viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Add an integration</button></div></div>
+<div class="ns-two" style="grid-template-columns:minmax(0,1fr) 360px">
+ <div class="ns-stack" style="gap:var(--space-5)">
+  <section class="panel"><div class="panel-head"><h2 class="t-section">Greenhouse, GenNext production</h2><span class="stamp"><svg class="mark" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5h9v9h-9z" fill="currentColor"/></svg>Sending</span></div>
+   <dl class="kv"><dt>Address</dt><dd>https://harvest.greenhouse.example/hooks/certainty</dd><dt>Signing secret</dt><dd><svg class="ns-ico ns-ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 7V5.5a3.5 3.5 0 0 1 7 0V7M3.5 7h9v6.5h-9z"/></svg> Set 4 Nov · write only, it cannot be viewed again</dd><dt>Sends</dt><dd class="ns-row" style="gap:6px"><span class="chip">stage_advanced</span><span class="chip">session_completed</span><span class="chip">compiled_profile</span></dd><dt>Last delivery</dt><dd>Today 09:44, delivered, 200</dd></dl>
+   <div class="ns-row mt-4" style="margin-top:var(--space-4)"><button class="btn btn-sm">Send a test</button><button class="btn btn-sm">Pause</button><button class="btn btn-sm btn-ghost danger">Remove</button></div></section>
+  <section class="panel"><div class="panel-head"><h2 class="t-section">Deliveries</h2><span class="ns-cap">every attempt is kept · 3 tries at most</span></div>
+   <div class="sheetwrap"><table class="ns-table"><thead><tr><th>When</th><th>Event</th><th>Result</th><th>Tries</th><th></th></tr></thead><tbody>
+    <tr><td class="num">09:44</td><td><b style="font-weight:500">compiled_profile</b><div class="ns-cap">Nadia Rowe · Core engineering screen</div></td><td><span class="pill-status ok"><span class="dot"></span>Delivered 200</span></td><td class="num">1</td><td></td></tr>
+    <tr><td class="num">09:12</td><td><b style="font-weight:500">stage_advanced</b><div class="ns-cap">Owen Castel · Screening to Submission draft</div></td><td><span class="pill-status ok"><span class="dot"></span>Delivered 200</span></td><td class="num">1</td><td></td></tr>
+    <tr><td class="num">08:50</td><td><b style="font-weight:500">session_completed</b><div class="ns-cap">Priya Anand · 8 blocks, identity verified</div></td><td><span class="pill-status warn"><span class="dot"></span>Timed out, retrying</span></td><td class="num">2 of 3</td><td><button class="btn btn-sm">Retry now</button></td></tr>
+    <tr><td class="num">Yesterday</td><td><b style="font-weight:500">stage_advanced</b><div class="ns-cap">Nadia Rowe · compensation field in payload</div></td><td><span class="pill-status bad"><span class="dot"></span>Not sent</span></td><td class="num">0</td><td><span class="ns-cap">Failed the client-facing contract; nothing partial was sent</span></td></tr>
+   </tbody></table></div></section>
+ </div>
+ <aside class="ns-stack">
+  <section class="panel"><h2 class="t-section">What leaves, exactly</h2><p class="t-secondary">The payload is a projection, checked against the client-facing contract before it is signed. Internal fields cannot leave.</p>
+   <div class="code mt-4" style="margin-top:var(--space-3);font-size:12px;line-height:19px">{
+  "event": "compiled_profile",
+  "candidate": "Nadia Rowe",
+  "pool": "Core engineering screen",
+  "entries": [{
+    "question": "Explain the CAP theorem…",
+    "recorded": "2026-10-03",
+    "monthsAgo": 2,
+    "identity": "verified"
+  }],
+  <span class="rm">"compensation": "75,000 to 80,000 GBP",</span>
+  <span class="ok">// removed by the contract, not by us</span>
+}</div></section>
+  <section class="panel"><h2 class="t-section">New address, checked</h2><div class="ns-row" style="gap:8px;flex-wrap:nowrap;align-items:flex-start"><svg class="mark" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5h9v9h-9z" fill="none" stroke="currentColor" stroke-width="1.25"/></svg><p class="t-secondary" style="margin:0"><b style="color:var(--ink)">http://10.0.0.8/hook</b> was refused: private and internal addresses are never called, and neither are redirects.</p></div></section>
+ </aside>
+</div></div></main></div></body></html>
